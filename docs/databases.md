@@ -59,10 +59,77 @@ const clusters = createClusters({
 await clusters.setup();
 ```
 
-`setup` creates the indexes and constraints that follow from your definitions. When your app stops, call `neo4j.close()` and `mongo.close()`.
+`setup` creates the collections, indexes and constraints that follow from your definitions. It doesn't create users: see [logins for a real app](#logins-for-a-real-app). When your app stops, call `neo4j.close()` and `mongo.close()`.
 
 > [!IMPORTANT]
 > Read the databases directly as much as you like, but **change data only through `olo-cluster`**. It keeps drafts, history and revisions next to the values.
+
+## Logins for a real app
+
+The MongoDB above has no login, so use it only on your own computer. **Create the user of your app when you set up the database, not from the app.** Otherwise the app would need the password of an administrator, and whoever breaks into it controls the whole server.
+
+### A user for MongoDB
+
+The app needs only the role `readWrite` on its own database. It covers everything that `olo-cluster` does, including `setup()`.
+
+```js
+// create-user.js
+db.getSiblingDB('admin').createUser({
+  user: 'encyclopedia',
+  pwd: process.env.MONGO_APP_PASSWORD,
+  roles: [{ role: 'readWrite', db: 'encyclopedia' }],
+});
+```
+
+The container runs this file once, when its database is still empty:
+
+```yaml
+# compose.yaml
+services:
+  mongo:
+    image: mongo:9.0
+    # With logins, the servers of a replica set need a common key. This is a single server, so it can be new each time.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        openssl rand -base64 756 > /etc/mongo.key && chmod 400 /etc/mongo.key && chown mongodb /etc/mongo.key
+        exec docker-entrypoint.sh mongod --replSet rs0 --keyFile /etc/mongo.key --bind_ip_all
+    ports: ['127.0.0.1:27017:27017']
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ADMIN_PASSWORD:?}
+      MONGO_APP_PASSWORD: ${MONGO_PASSWORD:?}
+    volumes:
+      - mongo:/data/db
+      - ./create-user.js:/docker-entrypoint-initdb.d/create-user.js:ro
+    healthcheck:
+      # Starts the replica set on the first run.
+      test: mongosh --quiet -u admin -p "$$MONGO_INITDB_ROOT_PASSWORD" --eval "try { rs.status().ok } catch { rs.initiate({ _id:'rs0', members:[{ _id:0, host:'localhost:27017' }] }).ok }"
+      interval: 5s
+volumes:
+  mongo:
+```
+
+```ts
+const mongo = createMongoClient({
+  url: 'mongodb://localhost:27017',
+  database: 'encyclopedia',
+  user: 'encyclopedia',
+  password: process.env['MONGO_PASSWORD'] ?? '',
+});
+await mongo.verify(); // throws if the login is wrong
+```
+
+- **The passwords come from the environment,** or from a file `.env` next to `compose.yaml`. Keep it out of your repository.
+- **The app gets only `MONGO_PASSWORD`,** never the one of the administrator.
+- **`localhost` is the address that the replica set tells its clients.** If your app runs in a container too, replace it in the health check with the name of the service, `mongo:27017`.
+- **If the first start fails,** MongoDB doesn't run the script again. Delete the volume with `docker compose down --volumes`, which also deletes all data in it.
+- **For a database that exists already,** run the script once as an administrator, with `mongosh`. With a hosted MongoDB, create the user in its web interface.
+
+### A user for Neo4j
+
+`NEO4J_AUTH` sets the password of the user `neo4j` at the first start. The Community Edition has no roles, so every user can do everything. The Enterprise Edition has roles.
 
 ## Neo4j
 
