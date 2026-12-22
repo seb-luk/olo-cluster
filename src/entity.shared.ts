@@ -271,7 +271,7 @@ export function describeEntity(
           actuality: 'EXEMPLAR',
           quantity: { amount: ['1.27'] },
           measuredBy: lotr('meter'),
-          structure: { is: lotr('height') },
+          metaData: { categories: [lotr('height')] },
         });
         batch.entity.create(
           lotr('sam-frodo'),
@@ -285,7 +285,7 @@ export function describeEntity(
                 { cluster: 'entity', id: lotr('frodo'), properties: { directions: ['RIGHT'] } },
               ],
             },
-            structure: { is: lotr('friendship') },
+            metaData: { categories: [lotr('friendship')] },
           },
           german,
         );
@@ -308,8 +308,12 @@ export function describeEntity(
             home: true,
             options: true,
             metaData: { text: true, words: label, categories: label, authors: label, depictions: true },
-            properties: { quantity: true, measuredBy: label, structure: { is: { quantity: { quality: true } } } },
-            relations: { relation: { text: true, ends: label }, structure: { is: label } },
+            properties: {
+              quantity: true,
+              measuredBy: label,
+              metaData: { categories: { quantity: { quality: true } } },
+            },
+            relations: { relation: { text: true, ends: label }, metaData: { categories: label } },
             structure: { method: true, public: true, isPart: label },
             contents: true,
             embedded: { resource: true },
@@ -339,7 +343,7 @@ export function describeEntity(
             fields: {
               quantity: { amount: ['1.27'] },
               measuredBy: { fields: { metaData: { text: { name: { abbreviation: ['m'] } } } } },
-              structure: { is: { fields: { quantity: { quality: 'QUANTITY' } } } },
+              metaData: { categories: [{ fields: { quantity: { quality: 'QUANTITY' } } }] },
             },
           },
         ],

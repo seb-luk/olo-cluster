@@ -46,6 +46,11 @@ export interface ReadOptions<Tag extends string, Selection> {
   readonly locale?: Tag | readonly Tag[];
   /** The default is `current`. */
   readonly version?: VersionSelector;
+  /**
+   * Also lists which fields have a value and in which locales, for the cluster and for every linked cluster with a
+   * selection of its own. Reverse links aren't listed, because they belong to the other clusters.
+   */
+  readonly available?: boolean;
 }
 
 /** What to read of the clusters that are found. */
@@ -326,7 +331,7 @@ const createStore = (setup: Setup, definition: ClusterDefinition, locales: Local
       return visible && { head, view, ...visible };
     });
     const requests = found.filter((one) => one !== undefined);
-    const results = await readClusters(setup, requests satisfies ReadRequest[], selection, request);
+    const results = await readClusters(setup, requests satisfies ReadRequest[], selection, request, options);
     return ids.map((id, index) => {
       const one = found[index];
       return toResult(id, one && { head: toHead(one.head, one.version), ...results[requests.indexOf(one)] });
@@ -374,7 +379,7 @@ const createStore = (setup: Setup, definition: ClusterDefinition, locales: Local
       ...(after !== undefined && { after: await toPlace(after) }),
       ...(limit !== undefined && { limit }),
     });
-    const results = await readClusters(setup, found, selection, request);
+    const results = await readClusters(setup, found, selection, request, options);
     const contents = found.map(({ head, version: own }, index) => ({ head: toHead(head, own), ...results[index] }));
     return Messages.result('contentManagement_found', contents, { source: name });
   };

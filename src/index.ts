@@ -79,6 +79,7 @@ export type {
   AssetData,
   AssetInput,
   AssetSource,
+  AvailableField,
   ClusterContent,
   ClusterFields,
   ClusterFilter,

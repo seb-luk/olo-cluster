@@ -17,6 +17,7 @@ const result = await clusters.character.read('lotr/sam', {
 | `select` | nothing | The fields to read. Without it, you get only the head. |
 | `locale` | the default of the app | A language, or a list with the best one first |
 | `version` | `'current'` | Which state to read |
+| `available` | `false` | Also list which fields have a value, see [below](#see-what-else-there-is) |
 
 The `content` of the result:
 
@@ -26,6 +27,7 @@ The `content` of the result:
 | `fields` | The values you selected |
 | `locale` | The language that was chosen |
 | `missing` | Selected fields that exist only in other languages: `[{ field: 'article', locales: ['en-GB'] }]` |
+| `available` | Only with the option `available`: all fields with a value |
 | `stamp` | Only with `recent`: protects a later save, see [Conflicts](./writing-and-publishing.md#conflicts) |
 
 **If there is no such cluster** in this version, `content` is `undefined` and the message has the status 404. **A wrong id or option** throws a `MessageError`.
@@ -68,6 +70,20 @@ await clusters.character.read('lotr/sam', { select: { article: true }, locale: r
 ```
 
 The first language of the request in which the cluster has any of the selected fields wins. Each linked cluster chooses for itself.
+
+## See what else there is
+
+```ts
+const { content: sam } = await clusters.character.read('lotr/sam', { select: { job: true }, available: true });
+sam?.available; // [{ field: 'job' }, { field: 'article', locales: ['de-DE', 'en-GB'] }]
+```
+
+Use it to offer other languages, or to link only to what exists. It lists all fields with a value, also those you didn't select, and the languages they have.
+
+- Linked clusters have it too, if you select more than their ids.
+- A link is listed only if it leads to a cluster that is visible in this version.
+- Reverse links aren't listed, because they belong to the other clusters. Select them to see if there are any.
+- It costs one more query to each database.
 
 ## Go back in time
 

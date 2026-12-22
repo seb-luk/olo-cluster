@@ -119,12 +119,22 @@ export interface MissingField {
   readonly locales: readonly string[];
 }
 
+/** A field that a cluster has a value for, whether it was selected or not. */
+export interface AvailableField {
+  /** The path of the field, such as `metaData.text`. */
+  readonly field: string;
+  /** The locales it exists in. Only if the field is localized. */
+  readonly locales?: readonly string[];
+}
+
 /** What was read of a cluster. */
 interface ReadFields<Clusters extends ClusterDefinition, Name extends string, Selection> {
   /** The locale of all localized fields, or `undefined` if none was found. Each linked cluster has its own. */
   readonly locale?: string;
   readonly fields: ClusterFields<Clusters, Name, Selection>;
   readonly missing: readonly MissingField[];
+  /** All fields with a value, in the order of the definition. Only with the option `available`. */
+  readonly available?: readonly AvailableField[];
 }
 
 /** The state of a cluster in a result. */

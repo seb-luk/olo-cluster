@@ -1,11 +1,11 @@
-import type { ClusterDefinition } from './define-cluster.js';
+import { type ClusterDefinition, getFields } from './define-cluster.js';
 import { type ClusterRef, type Element, formatRef } from './element.js';
 import type { FieldKind, LinkField } from './fields.js';
 import type { ElementQuery, Head } from './module.js';
 import { getFollow, getLink, getSelected, getSteps, type RawSelection, type SelectedField } from './selection.js';
 import type { Setup } from './setup.js';
 import { createStamp } from './stamp.js';
-import type { ClusterStamp, MissingField } from './types.js';
+import type { AvailableField, ClusterStamp, MissingField } from './types.js';
 import { type ClusterState, getShown, getVisible, type View } from './view.js';
 
 /** What the element of a link holds. */
@@ -30,6 +30,8 @@ interface Node {
   nextTargets?: Target[];
   /** The stored links of the selected fields, for the stamp. */
   readonly ownLinks: Element[];
+  /** Only if it was asked for. */
+  available?: readonly AvailableField[];
 }
 
 interface NextStep {
@@ -62,6 +64,7 @@ export interface ReadResult {
   readonly locale?: string;
   readonly fields: Readonly<Record<string, unknown>>;
   readonly missing: readonly MissingField[];
+  readonly available?: readonly AvailableField[];
   /** Only if the newest state was read. */
   readonly stamp?: ClusterStamp;
 }
@@ -231,6 +234,46 @@ async function readValues(
   return groupBy(elements.flat(), ({ slot }) => formatField(slot, slot.field));
 }
 
+/**
+ * Finds out which fields of the nodes have a value, with one query to each module and one for the heads that links
+ * lead to. A link counts only if its target is visible, as in the fields of a result.
+ */
+async function readAvailable(setup: Setup, nodes: readonly Node[]): Promise<void> {
+  const own = nodes.map((node) => ({
+    node,
+    // A reverse link belongs to other clusters, and there can be any number of them.
+    fields: getFields(getDefinition(setup, node.head.cluster)).filter(
+      ({ field }) => field.kind !== 'link' || !field.reverse,
+    ),
+  }));
+  const queries = new Map<ReturnType<Setup['moduleFor']>, ElementQuery[]>();
+  for (const { node, fields } of own) {
+    for (const module of new Set(fields.map(({ field }) => setup.moduleFor(field.kind)))) {
+      const paths = fields.filter(({ field }) => setup.moduleFor(field.kind) === module).map(({ path }) => path);
+      // No locale is needed, so that values with a language aren't loaded.
+      const query: ElementQuery = { from: node.head, fields: paths, state: node.state, locales: [] };
+      queries.set(module, [...(queries.get(module) ?? []), query]);
+    }
+  }
+  const elements = (await Promise.all([...queries].map(([module, list]) => module.read(list)))).flat();
+  const targets = new Map(elements.flatMap(({ slot: { target } }) => (target ? [[formatRef(target), target]] : [])));
+  const heads = targets.size > 0 ? await setup.home.heads({ refs: [...targets.values()] }) : [];
+  const headOf = new Map(heads.map((head) => [formatRef(head), head]));
+  const byField = groupBy(elements, ({ slot }) => formatField(slot, slot.field));
+
+  for (const { node, fields } of own) {
+    const isShown = ({ slot: { target } }: Element): boolean => {
+      const head = target && headOf.get(formatRef(target));
+      return target === undefined || (head !== undefined && getVisible(head, node.view) !== undefined);
+    };
+    node.available = fields.flatMap(({ path }): AvailableField[] => {
+      const shown = getShown(byField.get(formatField(node.head, path)) ?? [], node.state).filter(isShown);
+      const locales = shown.flatMap(({ slot }) => slot.locale ?? []).sort();
+      return shown.length === 0 ? [] : [{ field: path, ...(locales.length > 0 && { locales }) }];
+    });
+  }
+}
+
 const setField = (fields: Record<string, unknown>, path: string, value: unknown): void => {
   const [name, inner] = path.split('.') as [string, string | undefined];
   if (inner === undefined) {
@@ -281,20 +324,26 @@ const buildNode = (node: Node, values: ReadonlyMap<string, Element[]>, locales: 
       missing.push({ field: path, locales: elements.flatMap(({ slot }) => slot.locale ?? []).sort() });
     }
   }
-  return { ...(locale !== undefined && { locale }), fields, missing };
+  return {
+    ...(locale !== undefined && { locale }),
+    fields,
+    missing,
+    ...(node.available && { available: node.available }),
+  };
 };
 
 /**
  * Reads the selected fields of clusters whose heads are known.
  *
  * Links are followed level by level, with one query for the links and one for the heads of each level. The values of
- * all levels come last, with one query to each module.
+ * all levels come last, with one query to each module, and at the same time what is available.
  */
 export async function readClusters(
   setup: Setup,
   requests: readonly ReadRequest[],
   selection: RawSelection,
   locales: readonly string[],
+  { available = false }: { readonly available?: boolean } = {},
 ): Promise<ReadResult[]> {
   const roots = requests.map(
     ({ head, view, state }): Node => ({
@@ -316,7 +365,10 @@ export async function readClusters(
     nodes.push(...level);
   }
 
-  const values = await readValues(setup, nodes, locales);
+  const [values] = await Promise.all([
+    readValues(setup, nodes, locales),
+    available ? readAvailable(setup, nodes) : undefined,
+  ]);
   return roots.map((node) => {
     const result = buildNode(node, values, locales);
     if (node.state !== 'latest') {

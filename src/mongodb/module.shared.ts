@@ -37,8 +37,13 @@ export function describeMongodb(
   database: TestDatabase | undefined,
   { hasTransactions }: { hasTransactions: boolean },
 ): void {
-  describe.skipIf(!database)(name, () => {
-    const { client, driver, name: databaseName, clear, close } = database as TestDatabase;
+  if (!database) {
+    // Vitest also runs the function of a group that is skipped, so the specs can't be listed without a database.
+    describe.skip(name, () => it('needs a database', () => undefined));
+    return;
+  }
+  describe(name, () => {
+    const { client, driver, name: databaseName, clear, close } = database;
     const collection = (of: 'clusters' | 'elements') =>
       driver.db(databaseName).collection<{ _id: string; [field: string]: unknown }>(of);
 

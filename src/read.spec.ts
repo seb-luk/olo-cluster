@@ -490,6 +490,62 @@ describe('head, versions and changes', () => {
   });
 });
 
+describe('what is available', () => {
+  const read = async (options: object = {}) =>
+    (await clusters.entity.read('lotr/sam', { available: true, ...options })).content?.available;
+
+  it('lists all fields with a value, whether they are selected or not', async () => {
+    await add(entity('sam'), {
+      role: 'gardener',
+      'metaData.text@en-GB': { title: 'Sam' },
+      'metaData.text@de-DE': { title: 'Sam' },
+      'contents@en-GB': 'Text',
+    });
+    const expected = [
+      { field: 'role' },
+      { field: 'metaData.text', locales: ['de-DE', 'en-GB'] },
+      { field: 'contents', locales: ['en-GB'] },
+    ];
+    expect(await read()).toEqual(expected);
+    expect(await read({ select: { role: true, contents: true }, locale: 'de-DE' })).toEqual(expected);
+    expect((await clusters.entity.find({}, { available: true })).content?.[0]?.available).toEqual(expected);
+    expect((await clusters.entity.read('lotr/sam')).content).not.toHaveProperty('available');
+  });
+
+  it('does not load the values in any language', async () => {
+    await add(entity('sam'), { 'contents@en-GB': 'Text' });
+    const spy = vi.spyOn(home, 'read');
+    await read();
+    const elements = await Promise.all(spy.mock.results.map(({ value }) => value));
+    expect(elements.flat().map(({ value }) => value)).toEqual([undefined]);
+  });
+
+  it('counts a link only if its target is visible, and leaves out reverse links', async () => {
+    await addHead(entity('frodo'), { stage: 'draft', versions: [] });
+    await addLink(entity('sam'), 'friends', entity('frodo'), { properties: { since: 1 } });
+    await addHead(entity('rosie'));
+    await addLink(entity('rosie'), 'friends', entity('sam'), { properties: { since: 1 } });
+    expect(await read()).toEqual([]);
+    expect(await read({ version: 'recent' })).toEqual([{ field: 'friends' }]);
+  });
+
+  it('follows the version', async () => {
+    await add(entity('sam'), { role: 'cook' }, draft);
+    expect(await read()).toEqual([]);
+    expect(await read({ version: 'recent' })).toEqual([{ field: 'role' }]);
+  });
+
+  it('is also there for linked clusters with a selection', async () => {
+    await addHead(entity('frodo'));
+    await add(entity('frodo'), { 'contents@en-GB': 'Text' });
+    await addLink(entity('sam'), 'friends', entity('frodo'), { properties: { since: 1 } });
+    const { content: sam } = await clusters.entity.read('lotr/sam', { select: { friends: {} }, available: true });
+    expect(sam?.fields.friends?.[0]?.available).toEqual([{ field: 'contents', locales: ['en-GB'] }]);
+    const { content: ids } = await clusters.entity.read('lotr/sam', { select: { friends: true }, available: true });
+    expect(ids?.fields.friends?.[0]).not.toHaveProperty('available');
+  });
+});
+
 describe('createClusters', () => {
   const holding = (...holds: FieldKind[]): HomeModule => ({ ...memoryModule(), holds });
   const TextCluster = defineCluster({
