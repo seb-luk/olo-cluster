@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/**/*.ts", "../olo-rich-text/src/globals.d.ts"],
+  "exclude": ["src/**/*.spec.ts", "src/**/*.shared.ts", "src/disk/**"]
+}

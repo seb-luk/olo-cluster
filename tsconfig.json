@@ -1,0 +1,48 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022"],
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "forceConsistentCasingInFileNames": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "skipLibCheck": true,
+    "paths": {
+      "olo-phrases": ["../olo-phrases/src/index.ts"],
+      "olo-id": ["../olo-id/src/index.ts"],
+      "olo-locale": ["../olo-locale/src/index.ts"],
+      "olo-locale/grammar": ["../olo-locale/src/grammar/index.ts"],
+      "olo-locale/word": ["../olo-locale/src/word/index.ts"],
+      "olo-logger": ["../olo-logger/src/index.ts"],
+      "olo-mongo-client": ["../olo-mongo-client/src/index.ts"],
+      "olo-neo4j-client": ["../olo-neo4j-client/src/index.ts"],
+      "olo-shutdown": ["../olo-shutdown/src/index.ts"],
+      "olo-platform": ["../olo-platform/src/index.ts"],
+      "olo-rich-text": ["../olo-rich-text/src/index.ts"],
+      "olo-rich-text/dialect": ["../olo-rich-text/src/dialect/index.ts"],
+      "olo-rich-text/html": ["../olo-rich-text/src/html/index.ts"],
+      "olo-rich-text/plain": ["../olo-rich-text/src/plain/index.ts"],
+      "olo-message": ["../olo-message/src/index.ts"]
+    }
+  },
+  "files": [],
+  "references": [
+    {
+      "path": "./tsconfig.lib.json"
+    },
+    {
+      "path": "./tsconfig.node.json"
+    },
+    {
+      "path": "./tsconfig.spec.json"
+    }
+  ]
+}
