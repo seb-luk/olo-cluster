@@ -264,6 +264,29 @@ describe.skipIf(!client)('with a database', () => {
       }
     });
 
+    it('can be set up by several processes at once', async () => {
+      const kinds = Array.from({ length: 5 }, (_, round) => `race${round}`);
+      try {
+        for (const name of kinds) {
+          const Racing = defineCluster({
+            name,
+            id: OloId,
+            storeBy: ['universe', 'name'],
+            fields: { [name]: property(z.string(), { indexed: true }) },
+          });
+          await Promise.all(Array.from({ length: 6 }, () => cypherModule(database).setup([Racing])));
+          const names = (await database.run('SHOW INDEXES YIELD name')).map((row) => row['name']);
+          expect(names).toEqual(expect.arrayContaining([`${name}_key/id`, `${name}_${name}`, `draft_${name}`]));
+        }
+      } finally {
+        for (const name of kinds) {
+          await database.run(`DROP CONSTRAINT \`${name}_key/id\` IF EXISTS`);
+          await database.run(`DROP INDEX \`${name}_${name}\` IF EXISTS`);
+          await database.run(`DROP INDEX \`draft_${name}\` IF EXISTS`);
+        }
+      }
+    }, 30_000);
+
     it('loses nothing if many write at once', async () => {
       const names = Array.from({ length: 8 }, (_, index) => `lotr/friend${index}`);
       const created = await Promise.all([...names, ...names].map((id) => clusters.entity.create(id, { role: 'a' })));

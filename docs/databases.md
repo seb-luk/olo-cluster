@@ -59,7 +59,7 @@ const clusters = createClusters({
 await clusters.setup();
 ```
 
-`setup` creates the collections, indexes and constraints that follow from your definitions. It doesn't create users: see [logins for a real app](#logins-for-a-real-app). When your app stops, call `neo4j.close()` and `mongo.close()`.
+`setup` creates the collections, indexes and constraints that follow from your definitions. It doesn't create users: see [logins for a real app](#logins-for-a-real-app). When your app stops, call `neo4j.close()` and `mongo.close()`. The recipe [Start, check and stop an app](./recipes.md#start-check-and-stop-an-app) does this for you, and tells your platform when the app is ready.
 
 > [!IMPORTANT]
 > Read the databases directly as much as you like, but **change data only through `olo-cluster`**. It keeps drafts, history and revisions next to the values.

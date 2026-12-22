@@ -47,6 +47,22 @@ const checkNames = (definition: ClusterDefinition): void => {
   }
 };
 
+/**
+ * Creates a constraint or an index if it is missing. If several processes start at the same time, `IF NOT EXISTS` isn't
+ * enough: the statement can still fail because another process was faster. Then the result is what was wanted.
+ */
+async function createSchema(client: CypherClient, kind: 'CONSTRAINT' | 'INDEX', name: string, rest: string) {
+  try {
+    await client.run(`CREATE ${kind} ${quote(name)} IF NOT EXISTS ${rest}`);
+  } catch (error) {
+    const isUnavailable = (error as { kind?: unknown } | null)?.kind === 'unavailable';
+    // A constraint has an index with the same name.
+    if (isUnavailable || (await client.run('SHOW INDEXES YIELD name WHERE name = $name', { name })).length === 0) {
+      throw error;
+    }
+  }
+}
+
 /** Makes every key of an id unique and fast to find. `_key` already does this for `storeBy`. */
 async function createKeys(client: CypherClient, definition: ClusterDefinition): Promise<void> {
   const label = quote(toLabel(definition.name));
@@ -68,9 +84,7 @@ async function createKeys(client: CypherClient, definition: ClusterDefinition): 
     await client.run('UNWIND $items AS c MATCH (n:Cluster {_key: c.key}) SET n += c.properties', { items });
   }
   for (const { property, constraint } of missing) {
-    await client.run(
-      `CREATE CONSTRAINT ${quote(constraint)} IF NOT EXISTS FOR (n:${label}) REQUIRE n.${quote(property)} IS UNIQUE`,
-    );
+    await createSchema(client, 'CONSTRAINT', constraint, `FOR (n:${label}) REQUIRE n.${quote(property)} IS UNIQUE`);
   }
 }
 
@@ -102,18 +116,15 @@ export function cypherModule(client: CypherClient): HomeModule {
 
     async setup(all) {
       all.forEach(checkNames);
-      await client.run('CREATE CONSTRAINT cluster_key IF NOT EXISTS FOR (n:Cluster) REQUIRE n._key IS UNIQUE');
+      await createSchema(client, 'CONSTRAINT', 'cluster_key', 'FOR (n:Cluster) REQUIRE n._key IS UNIQUE');
       for (const definition of all) {
         await createKeys(client, definition);
         for (const { path, field } of getFields(definition)) {
           if (field.kind === 'property' && field.indexed) {
-            const name = quote(`${definition.name}_${path}`);
-            await client.run(
-              `CREATE INDEX ${name} IF NOT EXISTS FOR (n:${quote(toLabel(definition.name))}) ON (n.${quote(path)})`,
-            );
+            const label = quote(toLabel(definition.name));
+            await createSchema(client, 'INDEX', `${definition.name}_${path}`, `FOR (n:${label}) ON (n.${quote(path)})`);
             // All kinds share the nodes for drafts, so kinds with the same field share this index.
-            const draftName = quote(`draft_${path}`);
-            await client.run(`CREATE INDEX ${draftName} IF NOT EXISTS FOR (n:Draft) ON (n.${quote(path)})`);
+            await createSchema(client, 'INDEX', `draft_${path}`, `FOR (n:Draft) ON (n.${quote(path)})`);
           }
         }
       }

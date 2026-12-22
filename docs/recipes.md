@@ -207,6 +207,60 @@ for (const { type, cluster, id } of published.content ?? []) {
 }
 ```
 
+## Start, check and stop an app
+
+A platform such as Kubernetes has to know whether your app can take requests. [`olo-system-health`](https://github.com/seb-luk/olo-system-health) tells it, and [`olo-shutdown`](https://github.com/seb-luk/olo-shutdown) closes the connections at the end:
+
+```ts
+import { createLogger, jsonOutput } from 'olo-logger';
+import { createShutdown } from 'olo-shutdown';
+import { handleSignals } from 'olo-shutdown/node';
+import { createHealth } from 'olo-system-health';
+
+const logger = createLogger({ app: 'encyclopedia', outputs: [jsonOutput()] });
+const shutdown = createShutdown({ logger });
+const health = createHealth({ logger, shutdown });
+handleSignals(shutdown, { uncaught: true });
+
+const neo4j = createNeo4jClient({
+  url: 'neo4j://localhost:7687',
+  user: 'neo4j',
+  password: process.env['NEO4J_PASSWORD'] ?? '',
+  logger,
+  shutdown,
+});
+const mongo = createMongoClient({
+  url: 'mongodb://localhost:27017',
+  database: 'encyclopedia',
+  logger,
+  shutdown,
+});
+const clusters = createClusters({
+  definitions: [Place, Character],
+  locales: AppLocale,
+  modules: [cypherModule(neo4j), mongodbModule(mongo)],
+  logger,
+});
+
+health.check('neo4j', () => neo4j.verify());
+health.check('mongodb', () => mongo.verify());
+
+// Start your server here, so that it answers while the databases are set up.
+const setupDatabases = health.setup('app.databases', async () => {
+  await Promise.all([neo4j.verify(), mongo.verify()]);
+  await clusters.setup();
+});
+await setupDatabases();
+health.ready();
+```
+
+Your server answers the platform with `health.response('live')` and `health.response('ready')`.
+
+- **If the setup fails, the app stops.** The clients first try for 30 seconds, so the databases may start later than your app.
+- **If a database fails later, the app isn't ready,** and the platform sends no requests until it is back. The app doesn't restart, because that wouldn't help.
+- **Several processes can run the setup at the same time,** and running it again is harmless.
+- **The disk needs no check.** `setup()` creates the folder, and fails if it can't.
+
 ## Test your app
 
 Use the memory module, with a new one for each test. You need no database and no cleaning up:
