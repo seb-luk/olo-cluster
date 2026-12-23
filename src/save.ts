@@ -233,8 +233,31 @@ async function saveReferences(
   return links.map(({ path }) => ({ field: path }));
 }
 
+const toQueries = (head: Head, fields: readonly FieldInput[], locales?: readonly string[]): ElementQuery[] => [
+  { from: head, fields: fields.map(({ path }) => path), state: 'latest', ...(locales && { locales }) },
+];
+
+const isOutdated = (stamp: ClusterStamp, fields: readonly FieldInput[], elements: readonly Element[]): boolean =>
+  fields.some((input) => hasChanged(stamp, { field: input.path, locale: getLocale(input) }, elements));
+
+/** Whether one of the fields has changed in any store since the stamp was made. */
+export async function hasConflict(
+  setup: Setup,
+  head: Head,
+  fields: readonly FieldInput[],
+  stamp: ClusterStamp,
+): Promise<boolean> {
+  const results = await Promise.all(
+    getWork(setup, fields).map(async ({ module, fields: own }) =>
+      isOutdated(stamp, own, await module.read(toQueries(head, own, []))),
+    ),
+  );
+  return results.includes(true);
+}
+
 /**
- * Saves fields as drafts, one store after the other.
+ * Saves fields as drafts, one store after the other. A conflict in a later store leaves the changes in the earlier
+ * ones behind, so {@link hasConflict} has to look at all of them first.
  *
  * Throws if nothing could be saved: a `ConflictError` if a field has changed since the stamp was made, and otherwise
  * what the store has thrown.
@@ -248,28 +271,16 @@ export async function saveFields(
   stamp?: ClusterStamp,
 ): Promise<SaveResult> {
   const work = getWork(setup, fields);
-  const toQueries = (own: readonly FieldInput[], locales?: readonly string[]): ElementQuery[] => [
-    { from: head, fields: own.map(({ path }) => path), state: 'latest', ...(locales && { locales }) },
-  ];
-  const check = (own: readonly FieldInput[], elements: readonly Element[]): void => {
-    if (stamp && own.some((input) => hasChanged(stamp, { field: input.path, locale: getLocale(input) }, elements))) {
-      throw new ConflictError('The cluster has changed since it was read.');
-    }
-  };
-
-  // Look at all stores first, so that a conflict in the last one doesn't leave half of the changes behind.
-  if (stamp && work.length > 1) {
-    await Promise.all(work.map(async ({ module, fields: own }) => check(own, await module.read(toQueries(own, [])))));
-  }
-
   const saved: SavedField[] = [];
   try {
     for (const { module, fields: own } of work) {
       const locales = own.flatMap((input) => getLocale(input) ?? []);
       let planned = new Set<string>();
-      await change(module, toQueries(own, locales), (elements, attempt) => {
+      await change(module, toQueries(head, own, locales), (elements, attempt) => {
         if (attempt === 0) {
-          check(own, elements);
+          if (stamp && isOutdated(stamp, own, elements)) {
+            throw new ConflictError('The cluster has changed since it was read.');
+          }
         } else if (stamp && own.some(({ path }) => Object.hasOwn(stamp, path) && planned.has(path))) {
           // Somebody was faster between reading and saving.
           throw new ConflictError('The cluster has changed while it was saved.');

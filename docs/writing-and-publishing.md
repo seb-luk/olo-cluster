@@ -92,7 +92,8 @@ late.messages[0]?.status; // 409
 ```
 
 - **A stamp covers single values.** Two people can edit the German and the English article, or the job and the friends, at the same time.
-- **If one field has a conflict, nothing of this save is kept.**
+- **If one field has a conflict, nothing of this save is kept.** The same is true for several saves with `clusters.write`: all stamps are checked before the first save.
+- **Linked clusters have a stamp too,** if you selected fields of them. Use it to save them.
 - **After saving, read again** to get a new stamp.
 - **Without a stamp, the last save wins.**
 
@@ -110,7 +111,7 @@ saved.content?.map(({ type, fields }) => [type, fields]); // [['saved', [{ field
 
 | Status | Message | Meaning |
 | --- | --- | --- |
-| 400 | `contentManagement_idUnavailable` | `create` with an id that is taken, also by a removed cluster |
+| 409 | `contentManagement_idUnavailable` | `create` with an id that is taken, also by a removed cluster |
 | 404 | `common_notFound` | There is no such cluster |
 | 409 | `cluster_conflict` | Somebody else has changed it. Read it again. |
 | 422 | `cluster_incomplete` | A draft can't be published yet |

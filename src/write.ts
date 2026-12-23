@@ -11,6 +11,7 @@ import {
   type FindTarget,
   findTargets,
   getTargets,
+  hasConflict,
   type SavedField,
   saveFields,
 } from './save.js';
@@ -127,6 +128,25 @@ export async function runOperations(
     messages.push(Messages.create(message, { source: getSource(cluster, id), ...(path && { path: [...path] }) }));
   };
   const toResult = (): ResultData<readonly ClusterChange[]> => ({ messages, content: changes });
+
+  // Look at everything that has a stamp first, so that a conflict doesn't leave half of the changes behind.
+  await Promise.all(
+    checked.map(async (operation) => {
+      if (operation.type !== 'save' || !operation.stamp) {
+        return;
+      }
+      const { definition, id, input, stamp } = operation;
+      const head = await findHead(setup, definition, id);
+      if (!head) {
+        report('common_notFound', operation);
+      } else if (await hasConflict(setup, head, input, stamp)) {
+        report('cluster_conflict', head);
+      }
+    }),
+  );
+  if (messages.length > 0) {
+    return toResult();
+  }
 
   if (created.length > 0) {
     const taken = await setup.home.commitHeads(

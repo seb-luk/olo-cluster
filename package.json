@@ -1,6 +1,6 @@
 {
   "name": "olo-cluster",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "A versioned, multilingual content graph for TypeScript, on Neo4j, MongoDB and disk",
   "license": "MIT",
   "author": "Sebastian Luksic",
@@ -62,7 +62,7 @@
     "olo-id": "^0.3.0",
     "olo-locale": "^0.3.0",
     "olo-logger": "^0.2.0",
-    "olo-message": "^0.1.0",
+    "olo-message": "^0.2.0",
     "olo-platform": "^0.2.0"
   },
   "peerDependencies": {

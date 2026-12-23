@@ -282,6 +282,52 @@ describe('stamps', () => {
     expect((await show('recent'))?.role).toBe('faster');
   });
 
+  it('checks all saves of a batch before the first one', async () => {
+    const stamp = await read();
+    const { content: frodo } = await clusters.entity.read('lotr/frodo', { select: everything, version: 'recent' });
+    await clusters.entity.save('lotr/frodo', { role: 'faster' });
+    const save = (stampOfSam: typeof stamp) =>
+      clusters.write((batch) => {
+        batch.entity.create('lotr/merry', {});
+        batch.entity.save(sam, { role: 'slower' }, { stamp: stampOfSam });
+        batch.entity.save('lotr/frodo', { role: 'slower' }, { stamp: frodo?.stamp });
+      });
+
+    const one = await save(stamp);
+    expect(one.messages).toMatchObject([{ id: 'cluster_conflict', source: 'entity/lotr/frodo' }]);
+    expect(one.content).toEqual([]);
+    expect((await show('recent'))?.role).toBe('gardener');
+    expect((await clusters.entity.head('lotr/merry')).content).toBeUndefined();
+
+    await clusters.entity.save(sam, { role: 'faster' });
+    expect((await save(stamp)).messages.map(({ source }) => source).sort()).toEqual([
+      'entity/lotr/frodo',
+      'entity/lotr/sam',
+    ]);
+  });
+
+  it('saves nothing if a cluster with a stamp is gone', async () => {
+    const stamp = await read();
+    await clusters.entity.remove(sam);
+    const result = await clusters.write((batch) => {
+      batch.entity.save('lotr/frodo', { role: 'new' });
+      batch.entity.save(sam, { role: 'new' }, { stamp });
+    });
+    expect(result.messages).toMatchObject([{ id: 'common_notFound', source: 'entity/lotr/sam' }]);
+    expect(result.content).toEqual([]);
+  });
+
+  it('comes with linked clusters too', async () => {
+    const friends = [{ cluster: 'entity', id: 'lotr/frodo', properties: { since: 1 } }] as const;
+    await clusters.entity.save(sam, { friends });
+    const select = { friends: { role: true } } as const;
+    const { content } = await clusters.entity.read(sam, { select, version: 'recent' });
+    const stamp = content?.fields.friends?.[0]?.stamp;
+    expect(stamp).toBeDefined();
+    await clusters.entity.save('lotr/frodo', { role: 'first' });
+    expect(await ids(clusters.entity.save('lotr/frodo', { role: 'second' }, { stamp }))).toEqual(['cluster_conflict']);
+  });
+
   it('comes only with the newest state', async () => {
     await clusters.entity.publish(sam);
     expect((await clusters.entity.read(sam, { select: { role: true } })).content).not.toHaveProperty('stamp');

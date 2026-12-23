@@ -65,7 +65,7 @@ export interface ReadResult {
   readonly fields: Readonly<Record<string, unknown>>;
   readonly missing: readonly MissingField[];
   readonly available?: readonly AvailableField[];
-  /** Only if the newest state was read. */
+  /** Only if the newest state was read. Linked clusters have one as well. */
   readonly stamp?: ClusterStamp;
 }
 
@@ -296,6 +296,13 @@ const buildTarget = (
   ...(node?.nextTargets && { next: node.nextTargets.map((target) => buildTarget(target, values, locales)) }),
 });
 
+/** Reverse links can't be saved from the node, so they aren't part of its stamp. */
+const stampOf = (node: Node, values: ReadonlyMap<string, Element[]>): ClusterStamp => {
+  const paths = node.selected.filter(({ field }) => field.kind !== 'link' || !field.reverse).map(({ path }) => path);
+  const elements = paths.flatMap((path) => values.get(formatField(node.head, path)) ?? []);
+  return createStamp(paths, [...elements, ...node.ownLinks]);
+};
+
 /** Puts a cluster together: chooses its locale, and fills in the fields. */
 const buildNode = (node: Node, values: ReadonlyMap<string, Element[]>, locales: readonly string[]): ReadResult => {
   const shown = new Map(
@@ -329,6 +336,7 @@ const buildNode = (node: Node, values: ReadonlyMap<string, Element[]>, locales: 
     fields,
     missing,
     ...(node.available && { available: node.available }),
+    ...(node.state === 'latest' && { stamp: stampOf(node, values) }),
   };
 };
 
@@ -369,14 +377,5 @@ export async function readClusters(
     readValues(setup, nodes, locales),
     available ? readAvailable(setup, nodes) : undefined,
   ]);
-  return roots.map((node) => {
-    const result = buildNode(node, values, locales);
-    if (node.state !== 'latest') {
-      return result;
-    }
-    // Reverse links can't be saved from here, so they aren't part of the stamp.
-    const paths = node.selected.filter(({ field }) => field.kind !== 'link' || !field.reverse).map(({ path }) => path);
-    const elements = paths.flatMap((path) => values.get(formatField(node.head, path)) ?? []);
-    return { ...result, stamp: createStamp(paths, [...elements, ...node.ownLinks]) };
-  });
+  return roots.map((node) => buildNode(node, values, locales));
 }

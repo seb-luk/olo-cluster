@@ -135,6 +135,8 @@ interface ReadFields<Clusters extends ClusterDefinition, Name extends string, Se
   readonly missing: readonly MissingField[];
   /** All fields with a value, in the order of the definition. Only with the option `available`. */
   readonly available?: readonly AvailableField[];
+  /** For a later save of this cluster. Only if the version is `recent`. */
+  readonly stamp?: ClusterStamp;
 }
 
 /** The state of a cluster in a result. */
@@ -160,8 +162,6 @@ export type ClusterStamp = Readonly<Record<string, string>>;
 export interface ClusterContent<Clusters extends ClusterDefinition, Name extends string, Selection>
   extends ReadFields<Clusters, Name, Selection> {
   readonly head: ClusterHead<ClusterId<Clusters, Name>>;
-  /** Only if the version is `recent`. */
-  readonly stamp?: ClusterStamp;
 }
 
 /** The targets of one of several links to follow. */
