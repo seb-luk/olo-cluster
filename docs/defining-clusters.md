@@ -70,13 +70,29 @@ The first value is the type of the relationship in the graph: upper-case letters
 | `to` | required | The kinds of clusters that a target can be |
 | `many` | `false` | A list of targets. It keeps its order. |
 | `properties` | | A schema for data on the link itself, such as `since` |
-| `reverse` | `false` | Shows the links that lead here. It can only be read. |
-| `dependent` | `false` | The targets make no sense without this cluster. They are published, removed and purged with it. |
+| `reverse` | `false` | Shows the links that lead here. It can only be read, with [one exception](#dependent-clusters). |
+| `dependent` | | Which end of the link makes no sense without the other: `'target'`, `'source'` or `'both'`. See [below](#dependent-clusters). |
 | `versioned` | `true` | As for properties |
 
 - **A reverse link** needs exactly one link with the same type in the definition of its targets. `createClusters` checks that.
 - **A field has at most one link to the same target.** If you need more, for example two roles of one person in a film, put a list into the properties of the link, or make the role a cluster of its own.
-- **Use `dependent` only for targets that nobody else uses.** If Sam is removed, all his dependent targets go too, whoever else links to them.
+
+### Dependent clusters
+
+Some clusters make no sense alone. `dependent` names the end of a link that goes along with the other one:
+
+| `dependent` | Meaning | Example |
+| --- | --- | --- |
+| `'target'` | The target goes along with the cluster that has the link | A character and their biography |
+| `'source'` | The cluster that has the link goes along with its targets | A friendship, which links to two characters. If it is removed, they stay. |
+| `'both'` | Each end goes along with the other | Two clusters that only make sense together |
+
+- **It goes along with every change:** publish, discard, remove and purge, through all levels.
+- **If you take a dependent target out of the field, it is removed** with the next publish. Add it again before that, and it stays.
+- **It goes along, whoever else links to it.** Use `dependent` only for what nobody else needs.
+- **It can move to another cluster.** Take it out of one and add it to the other in the same batch.
+- **It is set where the link starts,** and not on the `reverse` link that shows it.
+- **A `reverse` link can remove dependent sources:** `save('lotr/sam', { friendships: { remove: ['lotr/friendship'] } })`.
 
 ## Contents
 

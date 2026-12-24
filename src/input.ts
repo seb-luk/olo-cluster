@@ -2,6 +2,7 @@ import { type MessageData, MessageError } from 'olo-message';
 import type { z } from 'zod';
 import type { ClusterDefinition } from './define-cluster.js';
 import { getFields, getStorageKey } from './define-cluster.js';
+import { isDependent } from './dependents.js';
 import type { ClusterRef } from './element.js';
 import type { AssetField, ContentField, LinkField, PropertyField, ValueField } from './fields.js';
 import { Messages } from './messages.js';
@@ -40,6 +41,13 @@ export type FieldInput =
       readonly add: readonly LinkInput[];
       readonly remove: readonly LinkInput[];
     };
+
+/** Clusters to take out of a reverse link. They are removed as a whole, because they depend on this one. */
+export interface SourceInput {
+  readonly kind: 'sources';
+  readonly path: string;
+  readonly remove: readonly LinkInput[];
+}
 
 type RawFields = Readonly<Record<string, unknown>>;
 
@@ -80,7 +88,7 @@ export async function parseFields(
   definition: ClusterDefinition,
   input: unknown,
   locale: string | undefined,
-): Promise<FieldInput[]> {
+): Promise<(FieldInput | SourceInput)[]> {
   const messages: MessageData[] = [];
   const derived = getDerivedLinks(definition);
 
@@ -149,8 +157,53 @@ export async function parseFields(
     return [{ cluster, id, properties: parsed, path }];
   };
 
-  const parseLinks = async (path: string, field: LinkField, raw: unknown, at: Path): Promise<FieldInput[]> => {
-    if (field.reverse || derived.has(path)) {
+  /** Whether the clusters of this kind go along with those that their links of this type lead to. */
+  const isDependentSource = (cluster: string, { type }: LinkField): boolean =>
+    getFields(definitions.get(cluster) as ClusterDefinition).some(
+      ({ field }) =>
+        field.kind === 'link' &&
+        !field.reverse &&
+        field.type === type &&
+        field.to.includes(definition.name) &&
+        isDependent(field, 'source'),
+    );
+
+  /** A reverse link only shows links of other clusters. Those that depend on this one can be removed here. */
+  const parseSources = async (path: string, field: LinkField, raw: unknown, at: Path): Promise<SourceInput[]> => {
+    if (
+      !isObject(raw) ||
+      Object.keys(raw).join() !== 'remove' ||
+      !field.to.some((to) => isDependentSource(to, field))
+    ) {
+      report('contentManagement_partNotSupported', at);
+      return [];
+    }
+    const list = raw['remove'];
+    if (!Array.isArray(list)) {
+      report('common_badRequest', [...at, 'remove']);
+      return [];
+    }
+    const own = { ...field, properties: undefined };
+    const items = list.map((item, index) => parseLink(own, item, [...at, 'remove', index]));
+    const remove = (await Promise.all(items)).flat();
+    for (const target of remove) {
+      if (!isDependentSource(target.cluster, field)) {
+        report('contentManagement_partNotSupported', target.path);
+      }
+    }
+    return [{ kind: 'sources', path, remove }];
+  };
+
+  const parseLinks = async (
+    path: string,
+    field: LinkField,
+    raw: unknown,
+    at: Path,
+  ): Promise<(FieldInput | SourceInput)[]> => {
+    if (field.reverse) {
+      return parseSources(path, field, raw, at);
+    }
+    if (derived.has(path)) {
       report('contentManagement_partNotSupported', at);
       return [];
     }
@@ -181,7 +234,12 @@ export async function parseFields(
     return [{ kind: 'links', path, field, replace: false, add, remove }];
   };
 
-  const parseField = async (path: string, field: ValueField, raw: unknown, at: Path): Promise<FieldInput[]> => {
+  const parseField = async (
+    path: string,
+    field: ValueField,
+    raw: unknown,
+    at: Path,
+  ): Promise<(FieldInput | SourceInput)[]> => {
     if (raw === undefined) {
       return [];
     }
@@ -213,7 +271,7 @@ export async function parseFields(
     throw Messages.error('common_badRequest', { source: definition.name, path: ['fields'] });
   }
   const fields = await Promise.all(
-    Object.entries(input).map(async ([name, raw]): Promise<FieldInput[]> => {
+    Object.entries(input).map(async ([name, raw]): Promise<(FieldInput | SourceInput)[]> => {
       const field = Object.hasOwn(definition.fields, name) ? definition.fields[name] : undefined;
       if (!field) {
         report('contentManagement_partNotSupported', [name]);
@@ -271,6 +329,33 @@ export function findReferences(
       ];
     }),
   );
+}
+
+/**
+ * The targets that these fields give to dependent links, or `undefined` if none of the fields is such a link. A link
+ * may also follow the ids in a content.
+ */
+export function getDependentTargets(
+  definitions: ReadonlyMap<string, ClusterDefinition>,
+  definition: ClusterDefinition,
+  fields: readonly FieldInput[],
+): readonly LinkInput[] | undefined {
+  const links = new Set(
+    getFields(definition).flatMap(({ path, field }) =>
+      field.kind === 'link' && isDependent(field, 'target') ? [path] : [],
+    ),
+  );
+  const found = fields.flatMap((input): (readonly LinkInput[])[] => {
+    if (input.kind === 'links') {
+      return links.has(input.path) ? [input.add] : [];
+    }
+    if (input.field.kind !== 'content') {
+      return [];
+    }
+    const references = findReferences(definitions, definition, { path: input.path, field: input.field }, input.value);
+    return [...references].flatMap(([link, targets]) => (links.has(link) ? [targets] : []));
+  });
+  return found.length > 0 ? found.flat() : undefined;
 }
 
 /** The place where a new cluster with this id is stored. Throws a `MessageError` if the id isn't complete enough. */

@@ -41,7 +41,7 @@ const EntityCluster = defineCluster({
     embedded: link('ASSET', { to: ['entity'], many: true }),
     friends: link('FRIEND', { to: ['entity'], many: true, properties: z.object({ since: z.number() }) }),
     parent: link('PART', { to: ['entity'] }),
-    relations: link('RELATES', { to: ['relation'], many: true, reverse: true, dependent: true }),
+    relations: link('RELATES', { to: ['relation'], many: true, reverse: true }),
     image: asset({ types: ['image/png'] }),
   },
 });
@@ -49,7 +49,7 @@ const RelationCluster = defineCluster({
   name: 'relation',
   id: OloId,
   storeBy: ['universe', 'name'],
-  fields: { label: property(z.string()), ends: link('RELATES', { to: ['entity'], many: true }) },
+  fields: { label: property(z.string()), ends: link('RELATES', { to: ['entity'], many: true, dependent: 'source' }) },
 });
 
 const create = (modules: readonly ClusterModule[]) =>
@@ -217,7 +217,7 @@ describe('save', () => {
 
   it('reports a cluster that does not exist or is removed', async () => {
     expect(await ids(clusters.entity.save('lotr/nobody', {}))).toEqual(['common_notFound']);
-    await clusters.entity.remove(sam);
+    await clusters.entity.remove(sam, { publish: true });
     expect(await ids(clusters.entity.save(sam, { role: 'x' }))).toEqual(['common_notFound']);
   });
 
@@ -308,7 +308,7 @@ describe('stamps', () => {
 
   it('saves nothing if a cluster with a stamp is gone', async () => {
     const stamp = await read();
-    await clusters.entity.remove(sam);
+    await clusters.entity.remove(sam, { publish: true });
     const result = await clusters.write((batch) => {
       batch.entity.save('lotr/frodo', { role: 'new' });
       batch.entity.save(sam, { role: 'new' }, { stamp });
@@ -509,7 +509,7 @@ describe('publish', () => {
 
   it('removes and purges completely, wherever it stops', async () => {
     await interrupt(
-      () => clusters.entity.remove(sam),
+      () => clusters.entity.remove(sam, { publish: true }),
       prepare,
       async (step) => {
         expect(await show()).toMatchObject(one);
@@ -542,7 +542,7 @@ describe('remove and purge', () => {
 
   it('keeps the history of a removed cluster, and its id stays taken', async () => {
     vi.setSystemTime(5000);
-    const result = await clusters.entity.remove(sam);
+    const result = await clusters.entity.remove(sam, { publish: true });
     expect(result).toMatchObject({ messages: [{ id: 'contentManagement_deleted' }], content: [{ type: 'removed' }] });
     expect(await show()).toBeUndefined();
     expect((await show([0, 1]))?.role).toBe('gardener');
@@ -558,7 +558,7 @@ describe('remove and purge', () => {
 
   it('purges the history and the links that lead there, and frees the id', async () => {
     await clusters.entity.create('lotr/merry', { parent: sam });
-    await clusters.entity.remove(sam);
+    await clusters.entity.remove(sam, { publish: true });
     expect((await clusters.entity.purge(sam)).content).toMatchObject([{ type: 'purged' }]);
     expect(await show([0, 1])).toBeUndefined();
     expect(await ids(clusters.entity.create(sam, {}))).toEqual(['contentManagement_saved']);
@@ -574,7 +574,7 @@ describe('remove and purge', () => {
     const published = await clusters.entity.publish(sam);
     expect(published.content).toMatchObject([{ cluster: 'relation', type: 'published', version: [0, 1] }]);
     expect(await relations()).toMatchObject([{ fields: { label: 'friends' } }]);
-    const removed = await clusters.entity.remove(sam);
+    const removed = await clusters.entity.remove(sam, { publish: true });
     expect(removed.content?.map(({ cluster, type }) => [cluster, type])).toEqual([
       ['entity', 'removed'],
       ['relation', 'removed'],

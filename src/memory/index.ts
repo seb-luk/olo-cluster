@@ -173,7 +173,7 @@ export function memoryModule(): HomeModule {
       }
       return [...heads.values()].filter((head) => {
         if ('unfinished' in query) {
-          return head.publishing !== undefined || head.removing !== undefined || head.purging === true;
+          return head.publishing !== undefined || head.purging === true;
         }
         if ('any' in query) {
           return head === heads.values().next().value;

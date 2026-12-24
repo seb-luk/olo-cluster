@@ -75,10 +75,25 @@ export interface SaveOptions<Tag extends string> extends CreateOptions<Tag> {
   readonly stamp?: ClusterStamp;
 }
 
+/** Who is responsible for a version. */
+interface ByOptions {
+  /**
+   * Who publishes, as any text. It stays in the history, so it should be an id and not a name. Dependent clusters get
+   * the same.
+   */
+  readonly by?: string;
+}
+
 /** How to publish. */
-export interface PublishOptions {
+export interface PublishOptions extends ByOptions {
   /** Starts a new major version, also if nothing has changed. */
   readonly major?: boolean;
+}
+
+/** How to remove a cluster. */
+export interface RemoveOptions extends ByOptions {
+  /** Removes it at once, and not with the next publish. Only then, `by` is noted. */
+  readonly publish?: boolean;
 }
 
 /** What a write has changed. Clusters that were published or removed because they depend on another are part of it. */
@@ -89,6 +104,10 @@ export interface ClusterVersion {
   readonly version: VersionData;
   /** An ISO time. */
   readonly published: string;
+  /** Who published it, if the app has said so. */
+  readonly by?: string;
+  /** The cluster was removed with this version, so there is nothing to read. */
+  readonly removed?: true;
 }
 
 /** A change that isn't published yet. */
@@ -135,7 +154,7 @@ export interface ClusterStore<
   /** The head of a cluster, also if it isn't published or if it is removed. */
   head(id: ClusterIdInput<Clusters, Name>): Promise<ResultData<ClusterHead<ClusterId<Clusters, Name>>>>;
 
-  /** All published versions, the first one first. */
+  /** All published versions, the first one first. If the cluster is removed, the last one is its removal. */
   versions(id: ClusterIdInput<Clusters, Name>): Promise<ResultData<readonly ClusterVersion[]>>;
 
   /** The changes that aren't published yet. A list of links is one change. */
@@ -158,11 +177,19 @@ export interface ClusterStore<
   /** Publishes all changes in all languages, also those of dependent clusters. */
   publish(id: ClusterIdInput<Clusters, Name>, options?: PublishOptions): Promise<WriteResult>;
 
-  /** Drops all changes that aren't published. */
+  /**
+   * Drops all changes that aren't published, also those of dependent clusters. If the cluster is going to be removed,
+   * it is public again.
+   */
   discard(id: ClusterIdInput<Clusters, Name>): Promise<WriteResult>;
 
-  /** Removes a cluster and those that depend on it. Earlier versions can still be read, and the id stays taken. */
-  remove(id: ClusterIdInput<Clusters, Name>): Promise<WriteResult>;
+  /**
+   * Removes a cluster and those that depend on it with the next publish. Until then, visitors still see them, and
+   * `discard` takes it back. Earlier versions can still be read after that, and the id stays taken.
+   *
+   * A cluster that was never published is deleted at once.
+   */
+  remove(id: ClusterIdInput<Clusters, Name>, options?: RemoveOptions): Promise<WriteResult>;
 
   /** Deletes a cluster and those that depend on it, with their history. This can't be undone. */
   purge(id: ClusterIdInput<Clusters, Name>): Promise<WriteResult>;
@@ -183,7 +210,7 @@ export interface ClusterBatch<
   save(id: ClusterIdInput<Clusters, Name>, fields: ClusterInput<Clusters, Name>, options?: SaveOptions<Tag>): void;
   publish(id: ClusterIdInput<Clusters, Name>, options?: PublishOptions): void;
   discard(id: ClusterIdInput<Clusters, Name>): void;
-  remove(id: ClusterIdInput<Clusters, Name>): void;
+  remove(id: ClusterIdInput<Clusters, Name>, options?: RemoveOptions): void;
   purge(id: ClusterIdInput<Clusters, Name>): void;
 }
 
@@ -211,12 +238,13 @@ export type Clusters<Definitions extends ClusterDefinition, Tag extends string> 
 
 const toTime = (time: number): string => new Date(time).toISOString();
 
-const toHead = ({ cluster, id, stage, removed }: Head, version?: PublishedVersion): ClusterHead => ({
+const toHead = ({ cluster, id, stage, versions }: Head, version?: PublishedVersion): ClusterHead => ({
   cluster,
   id,
   stage,
   ...(version && { version: version.version, published: toTime(version.published) }),
-  ...(removed !== undefined && { removed: toTime(removed) }),
+  // The last version of a removed cluster is its removal.
+  ...(stage === 'removed' && { removed: toTime(versions.at(-1)?.published ?? 0) }),
 });
 
 /** Turns the calls for one kind of cluster into operations. */
@@ -242,9 +270,15 @@ const createOperations = (definition: ClusterDefinition, locales: LocaleClass<st
     return { locale };
   };
 
-  const simple =
-    (type: 'publish' | 'discard' | 'remove' | 'purge') =>
-    (id: unknown, { major }: PublishOptions = {}): Operation => ({ type, cluster: name, id: toId(id), major });
+  const toBy = (by: unknown): { by?: string } => {
+    if (by === undefined) {
+      return {};
+    }
+    if (typeof by !== 'string' || by === '') {
+      throw Messages.error('common_badRequest', { source: name, path: ['by'] });
+    }
+    return { by };
+  };
 
   return {
     create: (id: unknown, fields: unknown, { locale }: CreateOptions<string> = {}): Operation => ({
@@ -262,10 +296,21 @@ const createOperations = (definition: ClusterDefinition, locales: LocaleClass<st
       ...toLocale(locale),
       ...(stamp && { stamp }),
     }),
-    publish: simple('publish'),
-    discard: simple('discard'),
-    remove: simple('remove'),
-    purge: simple('purge'),
+    publish: (id: unknown, { major, by }: PublishOptions = {}): Operation => ({
+      type: 'publish',
+      cluster: name,
+      id: toId(id),
+      ...(major !== undefined && { major }),
+      ...toBy(by),
+    }),
+    discard: (id: unknown): Operation => ({ type: 'discard', cluster: name, id: toId(id) }),
+    remove: (id: unknown, { publish, by }: RemoveOptions = {}): Operation => ({
+      type: publish ? 'remove' : 'deprecate',
+      cluster: name,
+      id: toId(id),
+      ...toBy(by),
+    }),
+    purge: (id: unknown): Operation => ({ type: 'purge', cluster: name, id: toId(id) }),
   };
 };
 
@@ -411,8 +456,15 @@ const createStore = (setup: Setup, definition: ClusterDefinition, locales: Local
     head: (id: unknown) => withHead('head', id, (head) => toHead(head, head.versions.at(-1))),
 
     versions: (id: unknown) =>
-      withHead('versions', id, ({ versions }) =>
-        versions.map(({ version, published }): ClusterVersion => ({ version, published: toTime(published) })),
+      withHead('versions', id, ({ stage, versions }) =>
+        versions.map(
+          ({ version, published, by }, index): ClusterVersion => ({
+            version,
+            published: toTime(published),
+            ...(by !== undefined && { by }),
+            ...(stage === 'removed' && index === versions.length - 1 && { removed: true }),
+          }),
+        ),
       ),
 
     changes: (id: unknown) =>

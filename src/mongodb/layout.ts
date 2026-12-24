@@ -72,8 +72,8 @@ export const toKeys = (definition: ClusterDefinition, id: unknown): readonly str
 /** Which keys the ids of a kind have. It is noted in each head, to find those that are older than a key. */
 export const toKeyNames = (definition: ClusterDefinition): string => joinKey(getIdKeys(definition).map(joinKey));
 
-export const isUnfinished = ({ publishing, removing, purging }: Partial<HeadState>): boolean =>
-  publishing !== undefined || removing !== undefined || purging === true;
+export const isUnfinished = ({ publishing, purging }: Partial<HeadState>): boolean =>
+  publishing !== undefined || purging === true;
 
 export const toHeadDocument = (definition: ClusterDefinition, head: NewHead): MongoDocument => {
   const { cluster, key: _, id, ...state } = head;

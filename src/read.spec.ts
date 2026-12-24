@@ -314,7 +314,8 @@ describe('versions', () => {
   });
 
   it('shows a removed cluster only in its earlier versions', async () => {
-    await addHead(entity('boromir'), { stage: 'removed', versions: [v1], removed: 200 });
+    const removal = { version: [0, 2], published: 200 } as const;
+    await addHead(entity('boromir'), { stage: 'removed', versions: [v1, removal] });
     await addLink(entity('sam'), 'friends', entity('boromir'));
     const read = async (version: 'current' | 'recent' | readonly [number, number] | { at: string }) =>
       (await clusters.entity.read('lotr/boromir', { version })).content?.head;

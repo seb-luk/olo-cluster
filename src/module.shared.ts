@@ -279,12 +279,30 @@ export function describeHome(name: string, create: () => Promise<HomeModule>): v
         versions: [version],
         revision: expect.any(Number),
       });
-      await update({ removing: 200 });
+      await update({ stage: 'deprecated', publishing: { version: [0, 2], published: 200, by: 'person:sam' } });
       expect(await unfinished()).toHaveLength(1);
-      await update({ removing: undefined, removed: 200, stage: 'removed' });
+      await update({ publishing: undefined, stage: 'removed' });
       expect(await unfinished()).toEqual([]);
       await update({ purging: true });
       expect(await unfinished()).toHaveLength(1);
+    });
+
+    it('keeps who published a version, also while it is being published', async () => {
+      const update = async (set: object) => {
+        const [stored] = await find(id);
+        expect(await module.commitHeads(stored ? [{ type: 'update', head: stored, set }] : [])).toEqual([]);
+        return (await find(id))[0];
+      };
+      const first = { version: [0, 1], published: 100 };
+      const second = { version: [0, 2], published: 200, by: 'person:sam' };
+      const third = { version: [0, 3], published: 300 };
+      expect((await update({ versions: [first], publishing: second }))?.publishing).toEqual(second);
+      expect((await update({ versions: [first, second], publishing: third }))?.publishing).toEqual(third);
+      expect((await update({ versions: [first, second, third], publishing: undefined }))?.versions).toEqual([
+        first,
+        second,
+        third,
+      ]);
     });
 
     it('tells whether there are any heads', async () => {

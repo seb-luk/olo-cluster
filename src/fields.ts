@@ -47,13 +47,19 @@ export interface LinkField<
   readonly many: Many;
   /** Whether the field shows links that start at the other cluster. They can only be read. */
   readonly reverse: Reverse;
-  /** Whether the targets exist only because of this cluster. They are published and removed with it. */
-  readonly dependent: boolean;
+  /** Which end goes along when the other one is published, discarded, removed or purged. */
+  readonly dependent?: DependentEnd;
   /** `false` if a change applies at once, without draft and history. */
   readonly versioned: boolean;
   /** The schema for the properties of the link. */
   readonly properties?: Properties;
 }
+
+/**
+ * The end of a link that goes along with the other one: the `target` with the cluster that has the link, the `source`
+ * with the cluster that the link leads to, or `both` with each other.
+ */
+export type DependentEnd = 'target' | 'source' | 'both';
 
 /** Finds the ids in a content, so that a link field can be kept up to date with them. */
 export type FindReferences<Value = never> = (value: Value) => readonly unknown[];
@@ -142,8 +148,11 @@ export function link<
      * from, so these can only be read.
      */
     readonly reverse?: Reverse;
-    /** Whether the targets exist only because of this cluster. They are published and removed with it. */
-    readonly dependent?: boolean;
+    /**
+     * Which end of the link makes no sense without the other one. It goes along when the other one is published,
+     * discarded, removed or purged. A reverse link can't have it, because it only shows a link.
+     */
+    readonly dependent?: DependentEnd;
     /**
      * `false` makes a change apply at once, without draft and history. For technical links. A reverse link can't have
      * it, because the link it shows decides.
@@ -153,22 +162,20 @@ export function link<
     readonly properties?: Properties;
   },
 ): LinkField<NoInfer<To>, NoInfer<Many>, NoInfer<Properties>, NoInfer<Reverse>> {
-  const {
-    to,
-    many = false as Many,
-    reverse = false as Reverse,
-    dependent = false,
-    versioned = true,
-    properties,
-  } = options;
+  const { to, many = false as Many, reverse = false as Reverse, dependent, versioned = true, properties } = options;
+  if (dependent && (reverse || !versioned)) {
+    throw new TypeError(
+      `The link "${type}" can't be dependent, because it ${reverse ? 'only shows a link from the other side' : 'has no versions'}.`,
+    );
+  }
   return Object.freeze({
     kind: 'link',
     type,
     to: Object.freeze([...to]),
     many,
     reverse,
-    dependent,
     versioned,
+    ...(dependent && { dependent }),
     ...(properties && { properties }),
   });
 }

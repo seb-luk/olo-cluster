@@ -1,6 +1,7 @@
 import { getFields } from './define-cluster.js';
+import { type Action, getEffect, isDependent, withDependents } from './dependents.js';
 import { type ClusterRef, type Element, type ElementChange, formatRef } from './element.js';
-import { getRecent, type LifecycleAction, plan } from './lifecycle.js';
+import { type LifecycleAction, plan } from './lifecycle.js';
 import type { ClusterModule, ElementQuery, Head, HeadChange } from './module.js';
 import type { Setup } from './setup.js';
 import { Version, type VersionData } from './version.js';
@@ -75,24 +76,20 @@ const getSwitch = (head: Head): HeadChange | undefined => {
   if (head.purging) {
     return { type: 'delete', head };
   }
-  if (head.removing !== undefined) {
-    return {
-      type: 'update',
-      head,
-      set: { stage: 'removed', removed: head.removing, removing: undefined, publishing: undefined },
-    };
-  }
   return (
     head.publishing && {
       type: 'update',
       head,
-      set: { stage: 'public', versions: [...head.versions, head.publishing], publishing: undefined },
+      set: {
+        stage: head.stage === 'deprecated' ? 'removed' : 'public',
+        versions: [...head.versions, head.publishing],
+        publishing: undefined,
+      },
     }
   );
 };
 
-export const isUnfinished = (head: Head): boolean =>
-  head.purging === true || head.removing !== undefined || head.publishing !== undefined;
+export const isUnfinished = (head: Head): boolean => head.purging === true || head.publishing !== undefined;
 
 /**
  * Does what the heads have announced: first in all stores, then the heads switch, together if the home can do that.
@@ -104,11 +101,13 @@ export async function finish(setup: Setup, heads: readonly Head[]): Promise<void
     unfinished.map(async (head) => {
       if (head.purging) {
         await deleteElements(setup, head);
-      } else if (head.removing !== undefined) {
-        await applyToAll(setup, head, { type: 'removeAll', time: head.removing });
       } else if (head.publishing) {
-        const { version, published } = head.publishing;
-        await applyToAll(setup, head, { type: 'publish', version, time: published });
+        const { version, published: time } = head.publishing;
+        await applyToAll(
+          setup,
+          head,
+          head.stage === 'deprecated' ? { type: 'removeAll', time } : { type: 'publish', version, time },
+        );
       }
     }),
   );
@@ -119,48 +118,6 @@ export async function finish(setup: Setup, heads: readonly Head[]): Promise<void
     const rest = await setup.home.heads({ refs: unfinished });
     await Promise.all(rest.filter(isUnfinished).map((head) => finish(setup, [head])));
   }
-}
-
-/** The clusters that exist only because of these, and theirs. */
-async function getDependents(setup: Setup, heads: readonly Head[], state: 'latest' | 'all'): Promise<Head[]> {
-  const known = new Set(heads.map(formatRef));
-  const dependents: Head[] = [];
-  let level = heads;
-  while (level.length > 0) {
-    const queries = level.flatMap((head) => {
-      const definition = setup.definitions.get(head.cluster);
-      return (definition ? getFields(definition) : []).flatMap(({ path, field }): ElementQuery[] => {
-        if (field.kind !== 'link' || !field.dependent) {
-          return [];
-        }
-        return field.reverse
-          ? setup.sourcesOf(head.cluster, field).map((source) => ({ to: head, ...source, state }))
-          : [{ from: head, fields: [path], state }];
-      });
-    });
-    const elements = queries.length > 0 ? await setup.home.read(queries) : [];
-    const from = new Set(level.map(formatRef));
-    const refs = new Map(
-      (state === 'latest' ? getRecent(elements) : elements).flatMap(({ slot }) => {
-        // One end of the link is a cluster of this level, the other one depends on it.
-        const other = from.has(formatRef(slot)) ? slot.target : slot;
-        return other && !known.has(formatRef(other)) ? [[formatRef(other), other] as const] : [];
-      }),
-    );
-    level = refs.size > 0 ? await setup.home.heads({ refs: [...refs.values()] }) : [];
-    for (const ref of refs.keys()) {
-      known.add(ref);
-    }
-    dependents.push(...level);
-  }
-  return dependents;
-}
-
-/** What to do with a whole cluster. */
-export interface Transition {
-  readonly head: Head;
-  readonly type: 'publish' | 'remove' | 'purge';
-  readonly major?: boolean;
 }
 
 /** What has become of a cluster. */
@@ -185,7 +142,7 @@ export interface Incomplete {
  */
 export async function transition(
   setup: Setup,
-  transitions: readonly Transition[],
+  transitions: readonly Action[],
   now: () => number,
 ): Promise<{ readonly results: readonly TransitionResult[]; readonly incomplete: readonly Incomplete[] }> {
   const refs = transitions.map(({ head }) => head);
@@ -194,22 +151,13 @@ export async function transition(
     await finish(setup, await setup.home.heads({ refs }));
     const heads = new Map((await setup.home.heads({ refs })).map((head) => [formatRef(head), head]));
 
-    // Dependent clusters follow the one they depend on, unless they are asked for themselves.
-    const wanted = new Map<string, Transition>();
-    for (const one of transitions) {
+    const actions = transitions.flatMap((one) => {
       const head = heads.get(formatRef(one.head));
-      if (head) {
-        wanted.set(formatRef(head), { ...one, head });
-      }
-    }
-    for (const { head, type } of [...wanted.values()]) {
-      for (const dependent of await getDependents(setup, [head], type === 'purge' ? 'all' : 'latest')) {
-        if (!wanted.has(formatRef(dependent))) {
-          wanted.set(formatRef(dependent), { head: dependent, type });
-        }
-      }
-    }
-    const all = [...wanted.values()].filter(({ head, type }) => type === 'purge' || head.stage !== 'removed');
+      return head ? [{ ...one, head }] : [];
+    });
+    const all = (await withDependents(setup, actions)).filter(
+      ({ head, type }) => type === 'purge' || head.stage !== 'removed',
+    );
     const interrupted = all.map(({ head }) => head).filter(isUnfinished);
     if (interrupted.length > 0) {
       await finish(setup, interrupted);
@@ -219,15 +167,21 @@ export async function transition(
     // Later than every version so far, even if the clock of another server is ahead.
     const time = Math.max(now(), ...all.flatMap(({ head }) => head.versions.map(({ published }) => published + 1)));
     const planned = await Promise.all(
-      all.map(async ({ head, type, major }) => {
-        if (type !== 'publish') {
-          // Without a version, there is no history to keep.
-          const isPurge = type === 'purge' || head.versions.length === 0;
-          const set = isPurge ? { purging: true } : { removing: time };
-          const result: TransitionResult = { head, type: isPurge ? 'purged' : 'removed', changes: [] };
-          return { set, result, incomplete: [] };
-        }
+      all.map(async (action) => {
+        const { head, major, by } = action;
+        const effect = getEffect(action);
         const version = Version.next(getCurrent(head) ?? undefined, { major });
+        const publishing = { version, published: time, ...(by !== undefined && { by }) };
+        if (effect !== 'publish') {
+          // Without a version, there is no history to keep.
+          if (effect === 'purge' || head.versions.length === 0) {
+            const result: TransitionResult = { head, type: 'purged', changes: [] };
+            return { set: { purging: true }, result, incomplete: [] };
+          }
+          // The stage tells whoever finishes it that this is a removal.
+          const result: TransitionResult = { head, type: 'removed', version, changes: [] };
+          return { set: { stage: 'deprecated', publishing } as const, result, incomplete: [] };
+        }
         const modules = getModules(setup, head.cluster);
         const queries: ElementQuery[] = [{ from: head, state: 'latest', locales: [] }];
         const elements = (await Promise.all(modules.map((module) => module.read(queries)))).flat();
@@ -239,7 +193,7 @@ export async function transition(
           return undefined;
         }
         const result: TransitionResult = { head, type: 'published', version, changes };
-        return { set: { publishing: { version, published: time } }, result, incomplete };
+        return { set: { publishing }, result, incomplete };
       }),
     );
 
@@ -261,3 +215,119 @@ export async function transition(
   }
   throw new Error('The clusters changed too often while they were published or removed.');
 }
+
+/** What was changed in one cluster without publishing it. */
+export interface Revision {
+  readonly head: Head;
+  readonly changes: readonly ElementChange[];
+  /** Whether the stage of the cluster itself has changed. */
+  readonly isSwitched: boolean;
+}
+
+/** The clusters and those that go along, as they are now. Whatever was interrupted is finished first. */
+async function getActions(setup: Setup, refs: readonly ClusterRef[], type: 'discard' | 'remove'): Promise<Head[]> {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    await finish(setup, await setup.home.heads({ refs }));
+    const heads = await setup.home.heads({ refs });
+    const all = (
+      await withDependents(
+        setup,
+        heads.map((head) => ({ head, type })),
+      )
+    ).map(({ head }) => head);
+    const interrupted = all.filter(isUnfinished);
+    if (interrupted.length === 0) {
+      return all.filter(({ stage }) => stage !== 'removed');
+    }
+    await finish(setup, interrupted);
+  }
+  throw new Error('The clusters changed too often while they were read.');
+}
+
+/**
+ * Marks clusters and those that go along as deprecated, with all their values. The heads come first, together if the
+ * home can do that.
+ *
+ * Those that were never published can't be deprecated. They are returned, because they have to be deleted.
+ */
+export async function deprecate(
+  setup: Setup,
+  refs: readonly ClusterRef[],
+): Promise<{ readonly revisions: readonly Revision[]; readonly unpublished: readonly Head[] }> {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const all = await getActions(setup, refs, 'remove');
+    const published = all.filter(({ versions }) => versions.length > 0);
+    const switched = published.filter(({ stage }) => stage !== 'deprecated');
+    const refused =
+      switched.length > 0
+        ? await setup.home.commitHeads(switched.map((head) => ({ type: 'update', head, set: { stage: 'deprecated' } })))
+        : [];
+    if (refused.length === 0) {
+      const revisions = await Promise.all(
+        published.map(async (head) => ({
+          head,
+          changes: await applyToAll(setup, head, { type: 'deprecateAll', base: getCurrent(head) }),
+          isSwitched: switched.includes(head),
+        })),
+      );
+      return { revisions, unpublished: all.filter((head) => !published.includes(head)) };
+    }
+  }
+  throw new Error('The clusters changed too often while they were deprecated.');
+}
+
+/**
+ * Drops all unpublished changes of clusters and of those that go along, also a deprecation. The heads come last.
+ *
+ * Those that go along and were never published are returned, because nothing is left of them. So are the dependent
+ * targets in `lost`, whose links were only drafts: they may belong to nobody any more.
+ */
+export async function discard(
+  setup: Setup,
+  refs: readonly ClusterRef[],
+): Promise<{
+  readonly revisions: readonly Revision[];
+  readonly unpublished: readonly Head[];
+  readonly lost: readonly ClusterRef[];
+}> {
+  const given = new Set(refs.map(formatRef));
+  const done = new Map<string, readonly ElementChange[]>();
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const all = await getActions(setup, refs, 'discard');
+    const unpublished = all.filter((head) => head.versions.length === 0 && !given.has(formatRef(head)));
+    const kept = all.filter((head) => !unpublished.includes(head));
+    await Promise.all(
+      kept.map(async (head) => {
+        const changes = await applyToAll(setup, head, { type: 'discard' });
+        done.set(formatRef(head), [...(done.get(formatRef(head)) ?? []), ...changes]);
+      }),
+    );
+    const switched = kept.filter(({ stage }) => stage === 'deprecated');
+    const refused =
+      switched.length > 0
+        ? await setup.home.commitHeads(switched.map((head) => ({ type: 'update', head, set: { stage: 'public' } })))
+        : [];
+    if (refused.length === 0) {
+      const revisions = kept.map((head) => ({
+        head,
+        changes: done.get(formatRef(head)) ?? [],
+        isSwitched: switched.includes(head),
+      }));
+      return { revisions, unpublished, lost: revisions.flatMap(({ head, changes }) => getLost(setup, head, changes)) };
+    }
+  }
+  throw new Error('The clusters changed too often while their changes were discarded.');
+}
+
+/** The dependent targets whose links were only drafts and are deleted. */
+const getLost = (setup: Setup, head: Head, changes: readonly ElementChange[]): ClusterRef[] => {
+  const definition = setup.definitions.get(head.cluster);
+  const paths = new Set(
+    (definition ? getFields(definition) : []).flatMap(({ path, field }) =>
+      field.kind === 'link' && isDependent(field, 'target') ? [path] : [],
+    ),
+  );
+  return changes.flatMap(({ type, element: { slot } }) =>
+    type === 'delete' && slot.target && paths.has(slot.field) ? [slot.target] : [],
+  );
+};

@@ -1,6 +1,7 @@
 import type { ClusterDefinition } from './define-cluster.js';
 import type { ClusterRef, Element, ElementChange } from './element.js';
 import type { FieldKind } from './fields.js';
+import type { Stage } from './stage.js';
 import type { VersionData } from './version.js';
 
 /**
@@ -34,20 +35,21 @@ export type ElementQuery =
 export interface PublishedVersion {
   readonly version: VersionData;
   readonly published: number;
+  /** Who published it. Only the app knows what it means. */
+  readonly by?: string;
 }
 
 /** The part of a head that can change. */
 export interface HeadState {
-  /** `draft` before the first publish, then `public`, and `removed` at the end. */
-  readonly stage: 'draft' | 'public' | 'removed';
-  /** All finished versions. The last one is the current version. */
+  /** `draft` before the first publish, then `public`, `deprecated` if it is going to be removed, and `removed`. */
+  readonly stage: Stage;
+  /** All finished versions. The last one is the current version, or the removal if the cluster is removed. */
   readonly versions: readonly PublishedVersion[];
-  /** A version that is being published. Readers don't see it until it is one of the `versions`. */
+  /**
+   * A version that is being published. Readers don't see it until it is one of the `versions`. If the cluster is
+   * deprecated, it is the removal.
+   */
   readonly publishing?: PublishedVersion;
-  /** When the whole cluster was removed, in milliseconds. Its last version ended then. */
-  readonly removed?: number;
-  /** The time of a removal that isn't finished. Readers still see the cluster. */
-  readonly removing?: number;
   /** Whether the cluster is being deleted with its history. */
   readonly purging?: boolean;
 }
@@ -88,7 +90,7 @@ export interface FindQuery {
   readonly limit?: number;
 }
 
-/** Which heads to read: by id, by the place where they are stored, by conditions, or those with an unfinished publish, removal or purge. */
+/** Which heads to read: by id, by the place where they are stored, by conditions, or those with an unfinished publish or purge. */
 export type HeadQuery =
   | { readonly cluster: string /** Plain ids, by any of their keys. */; readonly ids: readonly unknown[] }
   | { readonly refs: readonly ClusterRef[] }

@@ -92,8 +92,7 @@ async function findByIds(disk: HeadDisk, definition: ClusterDefinition, ids: rea
   return [...new Map(found.map((head) => [toKey(head), head])).values()];
 }
 
-const isUnfinished = ({ publishing, removing, purging }: Head): boolean =>
-  publishing !== undefined || removing !== undefined || purging === true;
+const isUnfinished = ({ publishing, purging }: Head): boolean => publishing !== undefined || purging === true;
 
 export async function readHeads(disk: HeadDisk, query: HeadQuery): Promise<Head[]> {
   if ('ids' in query) {

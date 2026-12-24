@@ -135,7 +135,7 @@ describe('find', () => {
     expect(await find({ home: 'lotr' }, before)).toEqual(['frodo', 'sam']);
     expect(await find({}, { version: { at: new Date(500).toISOString() } })).toEqual([]);
 
-    await clusters.entity.remove('lotr/sam');
+    await clusters.entity.remove('lotr/sam', { publish: true });
     expect(await find({ role: 'hero' })).toEqual(['frodo']);
     expect(await find({ role: 'cook' }, before)).toEqual(['sam']);
   });

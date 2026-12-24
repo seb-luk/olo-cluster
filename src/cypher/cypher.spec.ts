@@ -175,6 +175,28 @@ describe.skipIf(!client)('with a database', () => {
       ]);
     });
 
+    it('reads heads that were stored before versions had a name, and adds to them', async () => {
+      await clusters.entity.create(sam, { role: 'cook' });
+      await clusters.entity.publish(sam);
+      await database.run('MATCH (n:Entity) REMOVE n._by, n._publishingBy');
+      const names = async () => (await clusters.entity.versions(sam)).content?.map(({ by }) => by);
+      expect(await names()).toEqual([undefined]);
+      await clusters.entity.save(sam, { role: 'mayor' });
+      await clusters.entity.publish(sam, { by: 'person:sam' });
+      expect(await names()).toEqual([undefined, 'person:sam']);
+    });
+
+    it('marks a deprecated cluster on its node', async () => {
+      await clusters.entity.create(sam, { role: 'cook' });
+      await clusters.entity.publish(sam);
+      await clusters.entity.remove(sam);
+      const visible =
+        "MATCH (n:Entity {role: 'cook'}) WHERE n._stage IN ['public', 'deprecated'] RETURN n._stage AS stage";
+      expect(await database.run(visible)).toEqual([{ stage: 'deprecated' }]);
+      await clusters.entity.publish(sam);
+      expect(await database.run(visible)).toEqual([]);
+    });
+
     it('keeps numbers, lists, fields in groups, and ids of any text', async () => {
       const id = { id: 7, universe: 'a/b%2F', name: "x'}) DETACH DELETE (n) //`" };
       const fields = { role: '`"\\\'$', scale: [1, 2.5], about: { grade: 'good' } };
@@ -354,5 +376,6 @@ describe.skipIf(!client)('with a database', () => {
   describe('the engine: read', () => import('../read.spec.js').then(() => undefined));
   describe('the engine: find', () => import('../find.spec.js').then(() => undefined));
   describe('the engine: write', () => import('../write.spec.js').then(() => undefined));
+  describe('the engine: stages', () => import('../stages.spec.js').then(() => undefined));
   describe('the engine: versions', () => import('../versioned.spec.js').then(() => undefined));
 });

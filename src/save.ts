@@ -32,7 +32,7 @@ export async function findTargets(
     [...new Set(targets.map(({ cluster }) => cluster))].map(async (cluster) => {
       const ids = targets.filter((target) => target.cluster === cluster).map(({ id }) => id);
       const heads = (await setup.home.heads({ cluster, ids })).filter(
-        ({ stage, removing, purging }) => stage !== 'removed' && removing === undefined && !purging,
+        ({ stage, publishing, purging }) => stage !== 'removed' && !(stage === 'deprecated' && publishing) && !purging,
       );
       found.set(cluster, [
         ...heads.map(({ key, id }) => ({ ref: { cluster, key }, id })),

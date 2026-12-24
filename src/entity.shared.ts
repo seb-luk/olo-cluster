@@ -113,6 +113,7 @@ export const EntityCluster = defineCluster({
       ends: link('RELATES', {
         to: ['entity'],
         many: true,
+        dependent: 'source',
         properties: z.object({ directions: z.array(z.enum(['LEFT', 'RIGHT', 'TOP', 'BOTTOM'])) }),
       }),
     }),
@@ -128,8 +129,8 @@ export const EntityCluster = defineCluster({
       properties: ConversionSchema.extend({ index: z.number().optional(), share: z.array(z.string()).optional() }),
     }),
 
-    properties: link('PROPERTY', { to: ['entity'], many: true, dependent: true }),
-    relations: link('RELATES', { to: ['entity'], many: true, reverse: true, dependent: true }),
+    properties: link('PROPERTY', { to: ['entity'], many: true, dependent: 'target' }),
+    relations: link('RELATES', { to: ['entity'], many: true, reverse: true }),
 
     // The method decides which of the four links leads to the superstructure.
     structure: group({
@@ -519,7 +520,7 @@ export function describeEntity(
     it('takes its property and its relation along when it is removed or purged', async () => {
       await createSam();
       const stage = async (one: string) => (await clusters.entity.head(lotr(one))).content?.stage;
-      await clusters.entity.remove(lotr('sam'));
+      await clusters.entity.remove(lotr('sam'), { publish: true });
       expect(await Promise.all(['sam', 'sam-height', 'sam-frodo', 'frodo', 'height'].map(stage))).toEqual([
         'removed',
         'removed',

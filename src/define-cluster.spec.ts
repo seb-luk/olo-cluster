@@ -39,7 +39,6 @@ describe('fields', () => {
       to: ['universe'],
       many: false,
       reverse: false,
-      dependent: false,
       versioned: true,
     });
   });
@@ -48,9 +47,8 @@ describe('fields', () => {
     const publish = z.string().min(1);
     const properties = z.object({ since: z.number() });
     expect(property(z.string(), { publish, versioned: false })).toMatchObject({ publish, versioned: false });
-    expect(link('IN', { to: ['a'], reverse: true, dependent: true, properties })).toMatchObject({
-      reverse: true,
-      dependent: true,
+    expect(link('IN', { to: ['a'], dependent: 'source', properties })).toMatchObject({
+      dependent: 'source',
       properties,
     });
   });

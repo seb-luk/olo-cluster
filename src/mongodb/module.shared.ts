@@ -360,6 +360,7 @@ export function describeMongodb(
     describe('the engine: read', () => import('../read.spec.js').then(() => undefined));
     describe('the engine: find', () => import('../find.spec.js').then(() => undefined));
     describe('the engine: write', () => import('../write.spec.js').then(() => undefined));
+    describe('the engine: stages', () => import('../stages.spec.js').then(() => undefined));
     describe('the engine: versions', () => import('../versioned.spec.js').then(() => undefined));
   });
 }

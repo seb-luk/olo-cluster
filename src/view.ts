@@ -40,15 +40,16 @@ export function getVisible(head: Head, view: View): VisibleCluster | undefined {
     return undefined;
   }
   if (view === 'recent') {
-    return head.stage === 'removed' ? undefined : { state: 'latest', version: latestOf(head.versions) };
-  }
-  if (view === 'current' ? head.stage === 'removed' : head.removed !== undefined && head.removed <= view.at) {
-    return undefined;
+    return head.stage === 'removed' || head.stage === 'deprecated'
+      ? undefined
+      : { state: 'latest', version: latestOf(head.versions) };
   }
   const version = latestOf(
     view === 'current' ? head.versions : head.versions.filter(({ published }) => published <= view.at),
   );
-  return version && { state: { at: version.published }, version };
+  // The last version of a removed cluster is its removal.
+  const isGone = head.stage === 'removed' && version === latestOf(head.versions);
+  return version && !isGone ? { state: { at: version.published }, version } : undefined;
 }
 
 /** The elements of a cluster that belong to its state. */

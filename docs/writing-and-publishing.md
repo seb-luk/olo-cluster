@@ -48,17 +48,40 @@ await clusters.character.publish('lotr/pippin', { major: true }); // 1.0
 - **It publishes all changes of the cluster, in all languages.**
 - **It is refused with the status 422** if a draft doesn't pass its `publish` schema. The messages name the fields.
 - **Without changes, it does nothing,** except for a major version.
-- **Linked clusters aren't published with it,** except for those of a `dependent` link.
+- **Linked clusters aren't published with it,** except for [dependent ones](./defining-clusters.md#dependent-clusters).
+- **A cluster that is going to be removed is removed now.** See the next section.
+
+A version can note who published it. Pass any text, preferably an id, because it stays in the history:
+
+```ts
+await clusters.character.save('lotr/pippin', { job: 'soldier' });
+await clusters.character.publish('lotr/pippin', { by: 'person:merry' });
+
+const { content: versions } = await clusters.character.versions('lotr/pippin');
+versions?.at(-1)?.by; // 'person:merry'
+```
 
 ## Take something back
 
 | Call | What it does | Can it be undone? |
 | --- | --- | --- |
-| `discard(id)` | Drops all drafts. The public version stays. | No, the drafts are gone |
-| `remove(id)` | Visitors don't find the cluster any more. Old versions can still be read, and the id stays taken. | The history is kept |
+| `discard(id)` | Drops everything that isn't published: drafts, and also a removal | No, the drafts are gone |
+| `remove(id)` | Removes the cluster with the next publish. Editors don't see it any more, but visitors still do. Its drafts are deleted. | Yes, with `discard`, but the drafts are gone |
+| `remove(id, { publish: true })` | Removes it at once. Old versions can still be read, and the id stays taken. | No, but the history is kept |
 | `purge(id)` | Deletes the cluster with its history from all databases, for example for a request under data protection law | **No** |
 
-`remove` and `purge` also apply to the targets of `dependent` links. If a cluster was never published, `remove` deletes it.
+```ts
+await clusters.character.remove('lotr/pippin'); // visitors still see him
+await clusters.character.discard('lotr/pippin'); // changed my mind
+await clusters.character.remove('lotr/pippin');
+await clusters.character.publish('lotr/pippin', { by: 'person:merry' }); // now he is gone
+```
+
+- **A cluster follows the same rules as a single value.** `head(id)` shows its stage: `deprecated` until the publish, and `removed` after it.
+- **You can't save a cluster that is going to be removed.** Discard the removal first.
+- **The removal is the last version.** `versions(id)` marks it with `removed: true`, and there is nothing to read in it.
+- **If a cluster was never published, `remove` deletes it at once.**
+- **All of this also applies to [dependent clusters](./defining-clusters.md#dependent-clusters).**
 
 ## Write several clusters together
 
@@ -107,13 +130,14 @@ Result.isSuccess(saved); // true
 saved.content?.map(({ type, fields }) => [type, fields]); // [['saved', [{ field: 'job' }]]]
 ```
 
-`content` lists what was changed: the cluster, its id, `type` (`created`, `saved`, `discarded`, `published`, `removed`, `purged`), the fields with their languages, and the new version. It includes dependent clusters.
+`content` lists what was changed: the cluster, its id, `type` (`created`, `saved`, `discarded`, `deprecated`, `published`, `removed`, `purged`), the fields with their languages, and the new version. It includes dependent clusters.
 
 | Status | Message | Meaning |
 | --- | --- | --- |
 | 409 | `contentManagement_idUnavailable` | `create` with an id that is taken, also by a removed cluster |
 | 404 | `common_notFound` | There is no such cluster |
 | 409 | `cluster_conflict` | Somebody else has changed it. Read it again. |
+| 409 | `cluster_deprecated` | The cluster is going to be removed. Discard that before you save. |
 | 422 | `cluster_incomplete` | A draft can't be published yet |
 | 206 | `contentManagement_partialContentSaved` | One of the databases failed. Save again. |
 

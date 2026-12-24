@@ -66,7 +66,7 @@ const relationClusters = {
     storeBy: ['story', 'name'],
     fields: {
       label: property(z.string()),
-      relations: link('RELATES', { to: ['relation'], many: true, reverse: true, dependent: true }),
+      relations: link('RELATES', { to: ['relation'], many: true, reverse: true }),
     },
   }),
   relation: defineCluster({
@@ -78,6 +78,7 @@ const relationClusters = {
       ends: link('RELATES', {
         to: ['person'],
         many: true,
+        dependent: 'source', // the relation goes along with its ends
         properties: z.object({ role: z.string() }),
       }),
     },
@@ -114,7 +115,7 @@ const { content: person } = await relations.person.read('lotr/frodo', {
 person?.fields.relations?.[0]?.fields.text?.label; // 'Gardener and master'
 ```
 
-The relation was published with Sam and Frodo, because it is `dependent`. If one of them is removed, it goes too.
+The relation was published with Sam and Frodo, because it depends on them. If one of them is removed, it goes too, and the other one stays.
 
 ## Trees
 

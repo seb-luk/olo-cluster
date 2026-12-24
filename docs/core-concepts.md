@@ -21,7 +21,7 @@ A definition never names a database. The kind of the field decides, together wit
 
 ## The life of a value
 
-Drafts and history don't work on whole clusters, but on every single value: a property, one link, the text in one language, one file.
+Drafts and history work on every single value: a property, one link, the text in one language, one file.
 
 | Stage | Meaning |
 | --- | --- |
@@ -31,6 +31,8 @@ Drafts and history don't work on whole clusters, but on every single value: a pr
 | `removed` | Part of an old version. It keeps the times from when to when it was public. |
 
 You save a new job for Sam. The old one stays public, and the new one is a draft next to it. When you publish, the draft becomes public, and the old value becomes `removed` with its times. Nothing that was ever published is overwritten.
+
+A whole cluster has the same four stages. If you remove Sam, he and all his values are `deprecated`, and the next publish makes them `removed`. Until then, you can change your mind with `discard`.
 
 You rarely see these stages yourself. You choose a view when you read:
 
@@ -55,7 +57,7 @@ If Sam has the field `livesIn`, the link belongs to Sam. It is saved with him, a
 
 This rule answers many questions: who has to be published, whose history contains the link, and who has a conflict if two people change it.
 
-Some targets make no sense alone. "Sam is Frodo's gardener" can be a cluster of its own, with its own text. It shouldn't outlive Sam. Mark such links with `dependent: true`, and the targets are published, removed and purged with the cluster.
+Some clusters make no sense alone. "Sam is Frodo's gardener" can be a cluster of its own, with its own text and links to both. It shouldn't outlive Sam. Its links say `dependent: 'source'`, so it is published, removed and purged with him. The other way round, Sam stays if only the relation is removed. For a target that goes along, such as a biography, it is `dependent: 'target'`.
 
 ## The home
 

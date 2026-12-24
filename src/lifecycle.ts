@@ -28,6 +28,8 @@ export type LifecycleAction =
   | { readonly type: 'discard' }
   /** Publishes all changes that are based on an earlier version. */
   | { readonly type: 'publish'; readonly version: VersionData; readonly time: number }
+  /** Removes all values, because the whole cluster is going to be removed. They stay public until then. */
+  | { readonly type: 'deprecateAll'; readonly base: VersionData | null }
   /** Ends all published values and drops all drafts, because the whole cluster is removed. */
   | { readonly type: 'removeAll'; readonly time: number };
 
@@ -76,6 +78,10 @@ const remove = (element: Element): ElementChange => ({ type: 'delete', element }
 const end = (element: Element, time: number): ElementChange =>
   update(element, { stage: 'removed', published: element.published ?? 0, removed: time, base: undefined });
 
+/** Marks a public element as removed with the next version. */
+const deprecate = (element: Element, base: VersionData | null): ElementChange[] =>
+  element.stage === 'public' ? [update(element, { stage: 'deprecated', published: element.published, base })] : [];
+
 /** Makes a deprecated element public again. */
 const restore = (element: Element): ElementChange[] =>
   element.stage === 'deprecated'
@@ -120,6 +126,16 @@ export function plan(action: LifecycleAction, elements: readonly Element[]): Ele
     return elements.flatMap((element) => (isDraft(element) ? [remove(element)] : restore(element)));
   }
 
+  if (action.type === 'deprecateAll') {
+    // A value without a time has no versions, so it has no stages either. It ends with the cluster.
+    return elements.flatMap((element) => {
+      if (isDraft(element)) {
+        return [remove(element)];
+      }
+      return element.published === undefined ? [] : deprecate(element, action.base);
+    });
+  }
+
   if (action.type === 'removeAll') {
     return elements.flatMap((element) => {
       if (isDraft(element)) {
@@ -148,12 +164,7 @@ export function plan(action: LifecycleAction, elements: readonly Element[]): Ele
   }
 
   if (action.type === 'remove') {
-    return [
-      ...drafts.map(remove),
-      ...(published?.stage === 'public'
-        ? [update(published, { stage: 'deprecated', published: published.published, base: action.base })]
-        : []),
-    ];
+    return [...drafts.map(remove), ...(published ? deprecate(published, action.base) : [])];
   }
 
   const { value, base, complete, isSame = isSameJson } = action;

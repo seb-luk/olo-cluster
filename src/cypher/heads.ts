@@ -69,8 +69,7 @@ export async function readHeads(
   return (await client.run(statement)).map(toHead);
 }
 
-const isUnfinished = ({ publishing, removing, purging }: Partial<Head>): boolean =>
-  publishing !== undefined || removing !== undefined || purging === true;
+const isUnfinished = ({ publishing, purging }: Partial<Head>): boolean => publishing !== undefined || purging === true;
 
 /** How often to try again if somebody else takes an id at the same time. */
 const maxAttempts = 3;

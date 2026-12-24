@@ -107,8 +107,8 @@ The results are in the order of the ids, with `undefined` for a cluster that doe
 
 | Call | Tells you |
 | --- | --- |
-| `head(id)` | The id, stage and version, also of drafts and removed clusters |
-| `versions(id)` | All published versions with their times |
+| `head(id)` | The id, stage and version, also of drafts, of removed clusters, and of `deprecated` ones, which `recent` doesn't show |
+| `versions(id)` | All published versions with their times, and who published them if the app has said so. The last one of a removed cluster is its removal. |
 | `changes(id)` | What isn't published yet, in which languages, and whether it is complete |
 
 ## Files

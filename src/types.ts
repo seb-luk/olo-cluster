@@ -2,6 +2,7 @@ import type { IdData } from 'olo-id';
 import type { z } from 'zod';
 import type { ClusterDefinition, ClusterIdClass } from './define-cluster.js';
 import type { AssetField, ContentField, GroupField, LinkField, PropertyField } from './fields.js';
+import type { Stage } from './stage.js';
 import type { VersionData } from './version.js';
 
 /** The definition with this name. */
@@ -143,7 +144,7 @@ interface ReadFields<Clusters extends ClusterDefinition, Name extends string, Se
 export interface ClusterHead<Id = unknown> {
   readonly cluster: string;
   readonly id: Id;
-  readonly stage: 'draft' | 'public' | 'removed';
+  readonly stage: Stage;
   /** The version that was read, or the current one if unpublished changes are included. */
   readonly version?: VersionData;
   /** When this version was published, as an ISO time. */
@@ -261,7 +262,9 @@ type InputOf<Clusters extends ClusterDefinition, Field> =
         ? AssetInput | null
         : Field extends LinkField<infer To, infer Many, infer Properties, infer Reverse>
           ? Reverse extends true
-            ? never
+            ? Many extends true
+              ? { readonly remove: readonly LinkTarget<Clusters, To>[] }
+              : never
             :
                 | (Many extends true
                     ? LinksInput<LinkTarget<Clusters, To, Properties>>
@@ -280,7 +283,8 @@ type InputFields<Clusters extends ClusterDefinition, Fields> = {
 
 /**
  * The fields to create or save. `null` removes a value, and fields that are left out stay as they are.
- * Reverse links aren't part of it, because a link is saved with the cluster it starts from.
+ * A reverse link is saved with the cluster it starts from. Only if that one is dependent, it can be taken out here:
+ * `{ relations: { remove: ['lotr/friendship'] } }`.
  */
 export type ClusterInput<Clusters extends ClusterDefinition, Name extends ClusterName<Clusters>> = InputFields<
   Clusters,

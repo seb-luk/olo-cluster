@@ -182,13 +182,14 @@ export const toHeadProperties = (state: Partial<HeadState>): Properties => {
     ...(has('versions') && {
       _versions: state.versions?.map(({ version }) => Version.format(version)),
       _times: state.versions?.map(({ published }) => published),
+      // A list can't contain `null`.
+      _by: state.versions?.map(({ by }) => by ?? ''),
     }),
     ...(has('publishing') && {
       _publishing: state.publishing ? Version.format(state.publishing.version) : null,
       _publishingTime: state.publishing?.published ?? null,
+      _publishingBy: state.publishing?.by ?? null,
     }),
-    ...(has('removed') && { _removed: state.removed ?? null }),
-    ...(has('removing') && { _removing: state.removing ?? null }),
     ...(has('purging') && { _purging: state.purging ?? null }),
   };
 };
@@ -206,9 +207,12 @@ export const toNewHeadProperties = (definition: ClusterDefinition, head: NewHead
 
 export const fromHeadProperties = (properties: Properties): Head => {
   const times = properties['_times'] as readonly number[];
+  // A head that was stored without names has no such list.
+  const names = (properties['_by'] ?? []) as readonly string[];
   const versions = (properties['_versions'] as readonly string[]).map((version, index) => ({
     version: parseVersion(version),
     published: times[index] as number,
+    ...(names[index] && { by: names[index] }),
   }));
   return {
     ...fromKey(properties['_key'] as string),
@@ -219,9 +223,8 @@ export const fromHeadProperties = (properties: Properties): Head => {
       publishing: properties['_publishing'] && {
         version: parseVersion(properties['_publishing']),
         published: properties['_publishingTime'],
+        ...(typeof properties['_publishingBy'] === 'string' && { by: properties['_publishingBy'] }),
       },
-      removed: properties['_removed'],
-      removing: properties['_removing'],
       purging: properties['_purging'],
       revision: properties['_revision'],
     }),
