@@ -25,7 +25,7 @@ import {
 
 class OloId extends defineId({ keys: [['id'], ['universe', 'name']] }) {}
 class AppLocale extends defineLocales(oloteoLocales) {}
-class EntityText extends defineRichText({ id: OloId, rels: ['aspect', 'asset'], ratios: ['1:1'] }) {}
+class EntityText extends defineRichText({ id: OloId, rels: ['aspect', 'asset'] }) {}
 
 const NameSchema = z.object({
   label: z.string(),
