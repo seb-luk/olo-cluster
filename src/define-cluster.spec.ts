@@ -53,6 +53,13 @@ describe('fields', () => {
     });
   });
 
+  it('allows a list without order, but not a single link or a reverse one', () => {
+    expect(link('TAG', { to: ['a'], many: true, sorted: false })).toMatchObject({ sorted: false });
+    expect(link('TAG', { to: ['a'], many: true })).not.toHaveProperty('sorted');
+    expect(() => link('TAG', { to: ['a'], sorted: false })).toThrow('only one target');
+    expect(() => link('TAG', { to: ['a'], many: true, reverse: true, sorted: false })).toThrow('reverse');
+  });
+
   it('keeps exact types, also inside a definition', () => {
     const { fields } = TestCluster;
     expectTypeOf(fields.role.indexed).toEqualTypeOf<true>();

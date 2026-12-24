@@ -100,7 +100,10 @@ const planLinks = (
   const saved = [...targets.values()].flatMap(({ ref, properties }, index) => {
     const known = orders.get(formatRef(ref));
     const order = replace ? index : (known ?? ++last);
-    const value: LinkValue = { ...(properties !== undefined && { properties }), ...(field.many && { order }) };
+    const value: LinkValue = {
+      ...(properties !== undefined && { properties }),
+      ...(field.many && field.sorted !== false && { order }),
+    };
     const slot = toSlot(ref);
     return field.versioned
       ? plan({ type: 'save', slot, value, base, complete: true }, own)

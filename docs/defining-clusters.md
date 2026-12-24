@@ -68,7 +68,8 @@ The first value is the type of the relationship in the graph: upper-case letters
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `to` | required | The kinds of clusters that a target can be |
-| `many` | `false` | A list of targets. It keeps its order. |
+| `many` | `false` | A list of targets. It keeps the order in which it was saved. |
+| `sorted` | `true` | `false` for a list whose order doesn't matter, as in a set. No position is stored, so a new order isn't a change, and the targets come back in the order of their keys. |
 | `properties` | | A schema for data on the link itself, such as `since` |
 | `reverse` | `false` | Shows the links that lead here. It can only be read, with [one exception](#dependent-clusters). |
 | `dependent` | | Which end of the link makes no sense without the other: `'target'`, `'source'` or `'both'`. See [below](#dependent-clusters). |

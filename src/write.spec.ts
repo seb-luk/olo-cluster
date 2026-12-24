@@ -41,6 +41,7 @@ const EntityCluster = defineCluster({
     embedded: link('ASSET', { to: ['entity'], many: true }),
     friends: link('FRIEND', { to: ['entity'], many: true, properties: z.object({ since: z.number() }) }),
     parent: link('PART', { to: ['entity'] }),
+    tags: link('TAG', { to: ['entity'], many: true, sorted: false }),
     relations: link('RELATES', { to: ['relation'], many: true, reverse: true }),
     image: asset({ types: ['image/png'] }),
   },
@@ -153,6 +154,19 @@ describe('save', () => {
     expect(await friends()).toEqual([['merry', 3]]);
     await clusters.entity.save(sam, { friends: [] });
     expect(await friends()).toEqual([]);
+  });
+
+  it('keeps no order for a list that is not sorted', async () => {
+    const tags = async () =>
+      (await clusters.entity.read(sam, { select: { tags: true }, version: 'recent' })).content?.fields.tags?.map(
+        ({ id }) => id.name,
+      );
+    const to = (name: string) => ({ cluster: 'entity', id: `lotr/${name}` }) as const;
+    await clusters.entity.save(sam, { tags: [to('merry'), to('frodo')] });
+    expect(await tags()).toEqual(['frodo', 'merry']);
+    await clusters.entity.publish(sam);
+    await clusters.entity.save(sam, { tags: [to('frodo'), to('merry')] });
+    expect((await clusters.entity.changes(sam)).content).toEqual([]);
   });
 
   it('replaces a single link', async () => {

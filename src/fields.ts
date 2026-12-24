@@ -45,6 +45,8 @@ export interface LinkField<
   readonly to: readonly To[];
   /** Whether the field holds a list of targets. */
   readonly many: Many;
+  /** `false` if the order of a list doesn't matter. It isn't stored, and the targets come back by key. */
+  readonly sorted?: false;
   /** Whether the field shows links that start at the other cluster. They can only be read. */
   readonly reverse: Reverse;
   /** Which end goes along when the other one is published, discarded, removed or purged. */
@@ -144,6 +146,11 @@ export function link<
     /** Whether the field holds a list of targets. */
     readonly many?: Many;
     /**
+     * `false` if the order of a list doesn't matter, as in a set. It isn't stored, so a new order isn't a change, and
+     * the targets come back by key. A list keeps its order by default.
+     */
+    readonly sorted?: boolean;
+    /**
      * Shows the links of this type that start at the targets and lead here. A link belongs to the cluster it starts
      * from, so these can only be read.
      */
@@ -163,6 +170,11 @@ export function link<
   },
 ): LinkField<NoInfer<To>, NoInfer<Many>, NoInfer<Properties>, NoInfer<Reverse>> {
   const { to, many = false as Many, reverse = false as Reverse, dependent, versioned = true, properties } = options;
+  if (options.sorted === false && (!many || reverse)) {
+    throw new TypeError(
+      `The link "${type}" can't be unsorted, because ${reverse ? 'a reverse link has no order of its own' : 'it has only one target'}.`,
+    );
+  }
   if (dependent && (reverse || !versioned)) {
     throw new TypeError(
       `The link "${type}" can't be dependent, because it ${reverse ? 'only shows a link from the other side' : 'has no versions'}.`,
@@ -175,6 +187,7 @@ export function link<
     many,
     reverse,
     versioned,
+    ...(options.sorted === false && { sorted: false as const }),
     ...(dependent && { dependent }),
     ...(properties && { properties }),
   });

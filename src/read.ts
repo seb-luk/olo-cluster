@@ -204,9 +204,9 @@ async function readLinks(setup: Setup, steps: readonly Step[]): Promise<Node[]> 
         },
       ];
     });
-    targets.sort(
-      (a, b) => (a.value.order ?? 0) - (b.value.order ?? 0) || (formatRef(a.head) < formatRef(b.head) ? -1 : 1),
-    );
+    // A reverse link has the position that the target has in its own list, so it doesn't count.
+    const position = (target: Target) => (field.reverse || field.sorted === false ? 0 : (target.value.order ?? 0));
+    targets.sort((a, b) => position(a) - position(b) || (formatRef(a.head) < formatRef(b.head) ? -1 : 1));
     add(targets);
     return targets.flatMap((target) => target.node ?? []);
   });
