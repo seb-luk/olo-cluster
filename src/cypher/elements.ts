@@ -58,11 +58,17 @@ const inState = (item: string): string => `(
       AND (${item}._removed IS NULL OR q.time < ${item}._removed))
 )`;
 
+/**
+ * A publish may be written while this runs, and Neo4j doesn't read everything at the same moment. A value moves from
+ * the draft to the node and then to a recording. So they are read in this order, each with a `WITH` of its own: then a
+ * value may be found twice, but it is never missed.
+ */
 const readPropertiesStatement = `
   UNWIND $queries AS q
   MATCH (n:Cluster {_key: q.key})
-  RETURN q.index AS index, properties(n) AS node,
-    [(n)-[:${recordType}]->(d:Draft) WHERE q.time IS NULL | properties(d)] AS drafts,
+  WITH q, n, [(n)-[:${recordType}]->(d:Draft) WHERE q.time IS NULL | properties(d)] AS drafts
+  WITH q, n, drafts, properties(n) AS node
+  RETURN q.index AS index, node, drafts,
     [(n)-[:${recordType}]->(o:Recording) WHERE NOT q.latest AND o._field IN q.fields AND ${inState('o')}
       | {id: elementId(o), properties: properties(o)}] AS recordings`;
 

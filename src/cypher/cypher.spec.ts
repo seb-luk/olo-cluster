@@ -312,6 +312,29 @@ describe.skipIf(!client)('with a database', () => {
       }
     }, 30_000);
 
+    it('shows every value while it moves to the history', async () => {
+      await clusters.entity.create(sam, { role: '0' });
+      await clusters.entity.publish(sam);
+      const roles: unknown[] = [];
+      let isDone = false;
+      const read = async () => {
+        while (!isDone) {
+          roles.push((await clusters.entity.read(sam, { select: { role: true } })).content?.fields.role);
+        }
+      };
+      // For a while, and not a number of times, because a slow computer would take too long.
+      const end = Date.now() + 6000;
+      const publish = async () => {
+        for (let count = 1; Date.now() < end; count += 1) {
+          await clusters.entity.save(sam, { role: String(count) });
+          await clusters.entity.publish(sam);
+        }
+      };
+      await Promise.all([publish().finally(() => (isDone = true)), ...Array.from({ length: 4 }, read)]);
+      expect(roles).not.toEqual([]);
+      expect(roles.filter((role) => role === undefined)).toEqual([]);
+    });
+
     it('loses nothing if many write at once', async () => {
       const names = Array.from({ length: 8 }, (_, index) => `lotr/friend${index}`);
       const created = await Promise.all([...names, ...names].map((id) => clusters.entity.create(id, { role: 'a' })));
