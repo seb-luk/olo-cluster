@@ -23,6 +23,9 @@ import { clearDatabase, createTestClient, hasDatabase, testPassword } from './da
 import { compileFind } from './find.js';
 import { cypherModule } from './index.js';
 
+// A Neo4j that has just started plans each query for the first time, which took more than 8 seconds in CI.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 // The specs of the engine run a second time here, with a graph for everything that a graph can hold.
 const client = hasDatabase ? createTestClient() : undefined;
 
