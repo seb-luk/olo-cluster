@@ -41,7 +41,7 @@ const removeAll = { type: 'removeAll', time: 200 } as const;
 const publish = { type: 'publish', version: [0, 2], time: 200 } as const;
 
 describe('plan', () => {
-  // The table in section 7 of architecture.md, with both columns for a slot that has a draft and a published value.
+  // The table in "Lifecycle and versions" of architecture.md, with both columns for a slot that has a draft and a published value.
   it.each([
     ['save', 'nothing', [], save('new'), ['draft: new']],
     ['save', 'a draft', [draft()], save('new'), ['draft: new']],
