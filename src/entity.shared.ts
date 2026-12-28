@@ -63,7 +63,7 @@ export const EntityCluster = defineCluster({
     role: property(z.enum(['OBJECT', 'PROPERTY', 'RELATION', 'SCALE', 'SET', 'UNIVERSE', 'WORD']), { indexed: true }),
     actuality: property(z.enum(['CONCEPT', 'EXEMPLAR', 'GRADE', 'ASPECT', 'DEFINITION']), { indexed: true }),
     format: property(z.enum(['TERM', 'TEXT', 'IMAGE', 'GRAPHIC']), { indexed: true }),
-    grade: property(z.enum(['PRIVATE', 'INTERNAL', 'PUBLIC']), { indexed: true }),
+    grade: property(z.enum(['PRIVATE', 'PUBLIC']), { indexed: true }),
     original: link('ORIGINAL', { to: ['entity'] }),
     // It can't be named `universe`, because the id has a field with this name.
     home: link('UNIVERSE', { to: ['entity'], versioned: false }),
@@ -431,7 +431,7 @@ export function describeEntity(
       await clusters.entity.save(
         lotr('sam'),
         {
-          grade: 'INTERNAL',
+          grade: 'PRIVATE',
           options: { color: 'BLUE' },
           metaData: { text: { name: { label: 'Bürgermeister' } }, authors: [] },
           structure: { method: 'NONE', isPart: null, is: lotr('hobbit') },
@@ -457,7 +457,7 @@ export function describeEntity(
         embedded: [{ id: lotr('map') }],
       };
       const changed = {
-        grade: 'INTERNAL',
+        grade: 'PRIVATE',
         metaData: { text: { name: { label: 'Bürgermeister' } }, words: [], authors: [] },
         structure: { method: 'NONE', is: { id: lotr('hobbit') } },
         embedded: [],
