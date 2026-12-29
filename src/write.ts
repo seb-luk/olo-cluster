@@ -97,11 +97,13 @@ class Ownership {
     this.#setup = setup;
   }
 
-  /** The dependent targets of a cluster. */
+  /** The dependent targets of a cluster, without those that stay when their link is taken out. */
   async read(
     leader: ClusterRef,
   ): Promise<{ readonly alive: readonly ClusterRef[]; readonly dead: readonly ClusterRef[] }> {
-    const links = (await readDependencies(this.#setup, [leader], 'leader')).filter(({ end }) => end === 'target');
+    const links = (await readDependencies(this.#setup, [leader], 'leader')).filter(
+      ({ end, isTogether }) => end === 'target' && isTogether,
+    );
     const alive = links.filter(({ isAlive }) => isAlive).map(({ dependent }) => dependent);
     const dead = links.filter(({ isAlive }) => !isAlive).map(({ dependent }) => dependent);
     return { alive, dead: dead.filter((ref) => !alive.some((one) => isSameRef(one, ref))) };
@@ -123,7 +125,8 @@ class Ownership {
     }
     // An earlier save may have stopped before the cluster itself was deprecated.
     this.checkLater(dead);
-    const heads = added.length > 0 ? await this.#setup.home.heads({ refs: added }) : [];
+    const returning = added.filter((ref) => alive.some((one) => isSameRef(one, ref)));
+    const heads = returning.length > 0 ? await this.#setup.home.heads({ refs: returning }) : [];
     return heads.filter(({ stage }) => stage === 'deprecated');
   }
 

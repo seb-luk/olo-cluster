@@ -6,7 +6,7 @@ import type { ClusterRef } from './element.js';
 import { findClusters, parseFilter } from './find.js';
 import { Messages } from './messages.js';
 import type { ClusterModule, Head, PublishedVersion } from './module.js';
-import { type ReadRequest, readClusters } from './read.js';
+import { type ReadRequest, readClusters, type VersionFor } from './read.js';
 import { checkSelection, type RawSelection } from './selection.js';
 import { createSetup, isHome, type Setup } from './setup.js';
 import type { Stage } from './stage.js';
@@ -51,10 +51,17 @@ export interface ReadOptions<Tag extends string, Selection> {
    * selection of its own. Reverse links aren't listed, because they belong to the other clusters.
    */
   readonly available?: boolean;
+  /**
+   * Chooses the current version for some clusters, whatever `version` says, for example for those whose drafts the
+   * reader may not see. It is asked for every cluster of the read. A link in a draft that leads to a cluster without
+   * a current version stays, with empty fields.
+   */
+  readonly versionFor?: VersionFor;
 }
 
 /** What to read of the clusters that are found. */
-export interface FindOptions<Tag extends string, Selection, Id> extends Omit<ReadOptions<Tag, Selection>, 'version'> {
+export interface FindOptions<Tag extends string, Selection, Id>
+  extends Omit<ReadOptions<Tag, Selection>, 'version' | 'versionFor'> {
   /** The default is `current`. The number of a version belongs to one cluster, so it can't be used here. */
   readonly version?: Exclude<VersionSelector, VersionData>;
   /** How many clusters to return at most. */
@@ -371,7 +378,9 @@ const createStore = (setup: Setup, definition: ClusterDefinition, locales: Local
     const selector = toVersion(options.version);
 
     const found = (await findHeads(ids)).map((head) => {
-      const view = head && getView(head, selector);
+      const view =
+        head &&
+        (options.versionFor?.({ cluster: name, id: head.id as Record<string, unknown> }) ?? getView(head, selector));
       const visible = view && getVisible(head, view);
       return visible && { head, view, ...visible };
     });
@@ -424,7 +433,7 @@ const createStore = (setup: Setup, definition: ClusterDefinition, locales: Local
       ...(after !== undefined && { after: await toPlace(after) }),
       ...(limit !== undefined && { limit }),
     });
-    const results = await readClusters(setup, found, selection, request, options);
+    const results = await readClusters(setup, found, selection, request, { available: options.available ?? false });
     const contents = found.map(({ head, version: own }, index) => ({ head: toHead(head, own), ...results[index] }));
     return Messages.result('contentManagement_found', contents, { source: name });
   };

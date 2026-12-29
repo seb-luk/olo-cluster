@@ -30,6 +30,8 @@ interface Node {
   nextTargets?: Target[];
   /** The stored links of the selected fields, for the stamp. */
   readonly ownLinks: Element[];
+  /** There is nothing to read in the version of this cluster, so it has only its id. */
+  readonly isEmpty?: true;
   /** Only if it was asked for. */
   available?: readonly AvailableField[];
 }
@@ -75,6 +77,19 @@ export interface ReadRequest {
   readonly view: View;
   readonly state: ClusterState;
 }
+
+/** Chooses another version for some clusters. */
+export type VersionFor = (cluster: {
+  readonly cluster: string;
+  readonly id: Readonly<Record<string, unknown>>;
+}) => 'current' | undefined;
+
+/** The view for a cluster that a link leads to. */
+const getOwnView = ({ cluster, id }: Head, view: View, versionFor: VersionFor | undefined): View =>
+  versionFor?.({ cluster, id: id as Readonly<Record<string, unknown>> }) ?? view;
+
+/** Whether a cluster has only drafts so far. */
+const isUnpublished = (head: Head | undefined): boolean => head?.stage === 'draft' && !head.purging;
 
 const isLink = (selected: SelectedField): selected is SelectedField & { readonly field: LinkField } =>
   selected.field.kind === 'link';
@@ -135,7 +150,7 @@ const getLinkSteps = (setup: Setup, node: Node): Step[] => {
 };
 
 /** Reads one level of links: first the links, then the heads they lead to. Returns the clusters to go on with. */
-async function readLinks(setup: Setup, steps: readonly Step[]): Promise<Node[]> {
+async function readLinks(setup: Setup, steps: readonly Step[], versionFor?: VersionFor): Promise<Node[]> {
   const queries = steps.flatMap(({ node, path, field }): ElementQuery[] =>
     field.reverse
       ? setup
@@ -176,9 +191,13 @@ async function readLinks(setup: Setup, steps: readonly Step[]): Promise<Node[]> 
   return steps.flatMap(({ node, path, field, selection, steps: count, add }, index) => {
     const targets = (found[index] ?? []).flatMap(({ ref, elements: links }): Target[] => {
       const head = heads.get(formatRef(ref));
-      const visible = head && getVisible(head, node.view);
+      const view = head && getOwnView(head, node.view, versionFor);
+      const found = head && view && getVisible(head, view);
+      // Without it, the next save of the list would lose a link to a draft of somebody else.
+      const isEmpty = !found && !field.reverse && node.state === 'latest' && isUnpublished(head) && view === 'current';
+      const visible = found ?? (isEmpty ? { state: node.state } : undefined);
       const [link] = visible ? (field.reverse ? getShown(links, visible.state) : links) : [];
-      if (!head || !visible || !link) {
+      if (!head || !view || !visible || !link) {
         return [];
       }
       const value = (link.value ?? {}) as LinkValue;
@@ -192,8 +211,9 @@ async function readLinks(setup: Setup, steps: readonly Step[]): Promise<Node[]> 
           head,
           node: {
             head,
-            view: node.view,
+            view,
             state: visible.state,
+            ...(isEmpty && { isEmpty }),
             selected: getSelected(getDefinition(setup, head.cluster), selection),
             ...(count > 1 &&
               !isCircle && { next: { paths: getFollow(selection) ?? [path], selection, steps: count - 1 } }),
@@ -208,7 +228,7 @@ async function readLinks(setup: Setup, steps: readonly Step[]): Promise<Node[]> 
     const position = (target: Target) => (field.reverse || field.sorted === false ? 0 : (target.value.order ?? 0));
     targets.sort((a, b) => position(a) - position(b) || (formatRef(a.head) < formatRef(b.head) ? -1 : 1));
     add(targets);
-    return targets.flatMap((target) => target.node ?? []);
+    return targets.flatMap(({ node: next }) => (next && !next.isEmpty ? [next] : []));
   });
 }
 
@@ -238,7 +258,7 @@ async function readValues(
  * Finds out which fields of the nodes have a value, with one query to each module and one for the heads that links
  * lead to. A link counts only if its target is visible, as in the fields of a result.
  */
-async function readAvailable(setup: Setup, nodes: readonly Node[]): Promise<void> {
+async function readAvailable(setup: Setup, nodes: readonly Node[], versionFor?: VersionFor): Promise<void> {
   const own = nodes.map((node) => ({
     node,
     // A reverse link belongs to other clusters, and there can be any number of them.
@@ -264,7 +284,10 @@ async function readAvailable(setup: Setup, nodes: readonly Node[]): Promise<void
   for (const { node, fields } of own) {
     const isShown = ({ slot: { target } }: Element): boolean => {
       const head = target && headOf.get(formatRef(target));
-      return target === undefined || (head !== undefined && getVisible(head, node.view) !== undefined);
+      return (
+        target === undefined ||
+        (head !== undefined && getVisible(head, getOwnView(head, node.view, versionFor)) !== undefined)
+      );
     };
     node.available = fields.flatMap(({ path }): AvailableField[] => {
       const shown = getShown(byField.get(formatField(node.head, path)) ?? [], node.state).filter(isShown);
@@ -336,7 +359,7 @@ const buildNode = (node: Node, values: ReadonlyMap<string, Element[]>, locales: 
     fields,
     missing,
     ...(node.available && { available: node.available }),
-    ...(node.state === 'latest' && { stamp: stampOf(node, values) }),
+    ...(node.state === 'latest' && !node.isEmpty && { stamp: stampOf(node, values) }),
   };
 };
 
@@ -351,7 +374,7 @@ export async function readClusters(
   requests: readonly ReadRequest[],
   selection: RawSelection,
   locales: readonly string[],
-  { available = false }: { readonly available?: boolean } = {},
+  { available = false, versionFor }: { readonly available?: boolean; readonly versionFor?: VersionFor } = {},
 ): Promise<ReadResult[]> {
   const roots = requests.map(
     ({ head, view, state }): Node => ({
@@ -369,13 +392,13 @@ export async function readClusters(
   let level: readonly Node[] = roots;
   while (level.length > 0) {
     const steps = level.flatMap((node) => getLinkSteps(setup, node));
-    level = steps.length > 0 ? await readLinks(setup, steps) : [];
+    level = steps.length > 0 ? await readLinks(setup, steps, versionFor) : [];
     nodes.push(...level);
   }
 
   const [values] = await Promise.all([
     readValues(setup, nodes, locales),
-    available ? readAvailable(setup, nodes) : undefined,
+    available ? readAvailable(setup, nodes, versionFor) : undefined,
   ]);
   return roots.map((node) => buildNode(node, values, locales));
 }

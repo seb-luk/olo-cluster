@@ -14,6 +14,8 @@ export interface Dependency {
   readonly end: 'source' | 'target';
   /** `false` if the link is deprecated or removed. */
   readonly isAlive: boolean;
+  /** `false` if the changes of the dependent one stay when those of the leader are published or discarded. */
+  readonly isTogether: boolean;
 }
 
 /** What to do with a whole cluster. */
@@ -30,6 +32,14 @@ export interface Action {
 /** Whether this end of a link goes along with the other one. */
 export const isDependent = ({ dependent }: LinkField, end: 'source' | 'target'): boolean =>
   dependent === end || dependent === 'both';
+
+/** The part of an id under which a cluster is stored. */
+const getStoredId = ({ definitions }: Setup, { cluster, key }: ClusterRef): Readonly<Record<string, string>> =>
+  Object.fromEntries((definitions.get(cluster)?.storeBy ?? []).map((name, index) => [name, key[index] ?? '']));
+
+/** Whether the changes of a dependent cluster are published and discarded with those of its leader. */
+export const areTogether = (setup: Setup, { together }: LinkField, leader: ClusterRef, dependent: ClusterRef) =>
+  together?.(getStoredId(setup, leader), getStoredId(setup, dependent)) ?? true;
 
 /** What an action does. To publish a deprecated cluster means to remove it. */
 export const getEffect = ({ head, type }: Pick<Action, 'head' | 'type'>): Action['type'] =>
@@ -79,10 +89,26 @@ export async function readDependencies(
       const isAlive = alive.has(element);
       return [
         ...(isDependent(link.field, 'target')
-          ? [{ leader: source, dependent: slot.target, end: 'target' as const, isAlive }]
+          ? [
+              {
+                leader: source,
+                dependent: slot.target,
+                end: 'target' as const,
+                isAlive,
+                isTogether: areTogether(setup, link.field, source, slot.target),
+              },
+            ]
           : []),
         ...(isDependent(link.field, 'source')
-          ? [{ leader: slot.target, dependent: source, end: 'source' as const, isAlive }]
+          ? [
+              {
+                leader: slot.target,
+                dependent: source,
+                end: 'source' as const,
+                isAlive,
+                isTogether: areTogether(setup, link.field, slot.target, source),
+              },
+            ]
           : []),
       ];
     })
@@ -149,7 +175,7 @@ export async function withDependents(setup: Setup, actions: readonly Action[]): 
     const waiting = await findWaiting(setup, [...heads.values()], all);
 
     const next = new Set<string>();
-    for (const { leader, dependent, isAlive } of dependencies) {
+    for (const { leader, dependent, isAlive, isTogether } of dependencies) {
       const ref = formatRef(dependent);
       const head = heads.get(ref);
       const action = leaders.get(formatRef(leader));
@@ -157,6 +183,11 @@ export async function withDependents(setup: Setup, actions: readonly Action[]): 
         continue;
       }
       const type = getEffect(action);
+      // A removal is another matter, also one that is discarded: both were deprecated together.
+      const isRemoval = strength[type] > 0 || (action.head.stage === 'deprecated' && head.stage === 'deprecated');
+      if (!isTogether && !isRemoval) {
+        continue;
+      }
       if (waiting.has(ref) && (strength[type] === 0 || !isAlive)) {
         continue;
       }

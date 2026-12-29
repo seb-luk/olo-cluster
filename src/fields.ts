@@ -31,6 +31,15 @@ export interface PropertyField<Schema extends z.ZodType = z.ZodType, Indexed ext
   readonly publish?: z.ZodType;
 }
 
+/**
+ * Decides for a dependent cluster whether it is published with the one it depends on. It gets the values under which
+ * both are stored, those in `storeBy`, and has to give the same answer every time.
+ */
+export type Together = (
+  leader: Readonly<Record<string, string>>,
+  dependent: Readonly<Record<string, string>>,
+) => boolean;
+
 /** A field for the ids of other clusters. */
 export interface LinkField<
   To extends string = string,
@@ -51,6 +60,8 @@ export interface LinkField<
   readonly reverse: Reverse;
   /** Which end goes along when the other one is published, discarded, removed or purged. */
   readonly dependent?: DependentEnd;
+  /** Whether two clusters are published together. Without it, they always are. */
+  readonly together?: Together;
   /** `false` if a change applies at once, without draft and history. */
   readonly versioned: boolean;
   /** The schema for the properties of the link. */
@@ -161,6 +172,12 @@ export function link<
      */
     readonly dependent?: DependentEnd;
     /**
+     * Whether the changes of a dependent cluster are published and discarded with those of the other one. If not, it
+     * stays as it is, also if the link to it is taken out. It still goes along when the other one is removed or purged,
+     * because it makes no sense alone. By default, it always goes along.
+     */
+    readonly together?: Together;
+    /**
      * `false` makes a change apply at once, without draft and history. For technical links. A reverse link can't have
      * it, because the link it shows decides.
      */
@@ -169,7 +186,15 @@ export function link<
     readonly properties?: Properties;
   },
 ): LinkField<NoInfer<To>, NoInfer<Many>, NoInfer<Properties>, NoInfer<Reverse>> {
-  const { to, many = false as Many, reverse = false as Reverse, dependent, versioned = true, properties } = options;
+  const {
+    to,
+    many = false as Many,
+    reverse = false as Reverse,
+    dependent,
+    together,
+    versioned = true,
+    properties,
+  } = options;
   if (options.sorted === false && (!many || reverse)) {
     throw new TypeError(
       `The link "${type}" can't be unsorted, because ${reverse ? 'a reverse link has no order of its own' : 'it has only one target'}.`,
@@ -180,6 +205,9 @@ export function link<
       `The link "${type}" can't be dependent, because it ${reverse ? 'only shows a link from the other side' : 'has no versions'}.`,
     );
   }
+  if (together && !dependent) {
+    throw new TypeError(`The link "${type}" can't have "together", because neither end is dependent.`);
+  }
   return Object.freeze({
     kind: 'link',
     type,
@@ -189,6 +217,7 @@ export function link<
     versioned,
     ...(options.sorted === false && { sorted: false as const }),
     ...(dependent && { dependent }),
+    ...(together && { together }),
     ...(properties && { properties }),
   });
 }

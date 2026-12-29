@@ -18,6 +18,7 @@ import {
   link,
   type NewHead,
   property,
+  type VersionFor,
 } from './index.js';
 import { memoryModule } from './memory/index.js';
 
@@ -458,6 +459,54 @@ describe('links', () => {
     // Two levels of links, and one query for all values.
     expect(read).toHaveBeenCalledTimes(3);
     expect(heads).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('another version for some clusters', () => {
+  /** The drafts of everything but Sam belong to somebody else. */
+  const versionFor: VersionFor = ({ cluster, id }) =>
+    cluster === 'entity' && id['name'] === 'sam' ? undefined : 'current';
+
+  beforeEach(async () => {
+    await add(entity('sam'), { role: 'gardener' }, { published: 100 });
+    await add(entity('sam'), { role: 'mayor' }, draft);
+    await addHead(entity('frodo'), { versions: [v1, v2] });
+    await add(entity('frodo'), { role: 'old' }, old);
+    await add(entity('frodo'), { role: 'new' }, { published: 200 });
+    await add(entity('frodo'), { role: 'draft' }, draft);
+    await addHead(entity('merry'), { stage: 'draft', versions: [] });
+    await add(entity('merry'), { role: 'draft' }, draft);
+    await addLink(entity('sam'), 'friends', entity('frodo'), {}, draft);
+    await addLink(entity('sam'), 'friends', entity('merry'), {}, draft);
+  });
+  const select = { role: true, friends: { role: true } } as const;
+
+  it('shows the drafts of one cluster, and the current version of those that it leads to', async () => {
+    const { content: sam } = await clusters.entity.read('lotr/sam', { select, version: 'recent', versionFor });
+    expect(sam?.fields.role).toBe('mayor');
+    expect(sam?.stamp).toBeDefined();
+    const [frodo, merry] = sam?.fields.friends ?? [];
+    expect(frodo).toMatchObject({ id: { name: 'frodo' }, fields: { role: 'new' } });
+    expect(frodo).not.toHaveProperty('stamp');
+    // It has no current version. The link stays, but says nothing about it.
+    expect(merry).toMatchObject({ id: { name: 'merry' }, fields: {}, missing: [] });
+    expect(merry?.fields).toEqual({});
+    expect(merry).not.toHaveProperty('stamp');
+  });
+
+  it('counts for the cluster that is asked for, too', async () => {
+    const all: VersionFor = () => 'current';
+    for (const version of ['recent', [0, 1]] as const) {
+      const { content } = await clusters.entity.read('lotr/frodo', { select, version, versionFor: all });
+      expect(content?.fields.role).toBe('new');
+      expect(content).not.toHaveProperty('stamp');
+    }
+    expect((await clusters.entity.read('lotr/merry', { version: 'recent', versionFor: all })).content).toBeUndefined();
+  });
+
+  it('leaves out what has no current version, except in a draft', async () => {
+    const { content: sam } = await clusters.entity.read('lotr/sam', { select, versionFor });
+    expect(sam?.fields).toEqual({ role: 'gardener', friends: [] });
   });
 });
 

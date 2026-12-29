@@ -2,11 +2,24 @@ import { defineId } from 'olo-id';
 import { defineLocales, oloteoLocales } from 'olo-locale';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { asset, content, createClusters, defineCluster, group, type HomeModule, link, property } from './index.js';
+import {
+  asset,
+  content,
+  createClusters,
+  defineCluster,
+  group,
+  type HomeModule,
+  link,
+  property,
+  type Together,
+} from './index.js';
 import { memoryModule } from './memory/index.js';
 
 class OloId extends defineId({ keys: [['universe', 'name']] }) {}
 class AppLocale extends defineLocales(oloteoLocales) {}
+
+/** Everything in "lotr" and in "garden" belongs to somebody else. */
+const together: Together = (leader, dependent) => leader['universe'] === dependent['universe'];
 
 const Entity = defineCluster({
   name: 'entity',
@@ -18,9 +31,9 @@ const Entity = defineCluster({
     text: content(z.object({ title: z.string() }), { localized: true }),
     image: asset({ types: ['image/png'] }),
     friends: link('FRIEND', { to: ['entity'], many: true }),
-    properties: link('PROPERTY', { to: ['entity'], many: true, dependent: 'target' }),
+    properties: link('PROPERTY', { to: ['entity'], many: true, dependent: 'target', together }),
     propertyOf: link('PROPERTY', { to: ['entity'], many: true, reverse: true }),
-    relation: group({ ends: link('RELATES', { to: ['entity'], many: true, dependent: 'source' }) }),
+    relation: group({ ends: link('RELATES', { to: ['entity'], many: true, dependent: 'source', together }) }),
     relations: link('RELATES', { to: ['entity'], many: true, reverse: true }),
     twin: link('TWIN', { to: ['entity'], dependent: 'both' }),
   },
@@ -520,5 +533,109 @@ describe('dependent clusters', () => {
   it('are named only where the link starts', () => {
     expect(() => link('RELATES', { to: ['entity'], reverse: true, dependent: 'source' })).toThrow('other side');
     expect(() => link('RELATES', { to: ['entity'], versioned: false, dependent: 'source' })).toThrow('no versions');
+  });
+});
+
+describe('dependent clusters of somebody else', () => {
+  const height = 'garden/height';
+  const friendship = 'garden/friendship';
+  const role = async (id: string, version: 'current' | 'recent') =>
+    (await clusters.entity.read(id, { select: { role: true }, version })).content?.fields.role;
+  const stageOf = async (id: string) => (await clusters.entity.head(id)).content?.stage;
+  const theirs = async () => Promise.all([height, friendship].map(stageOf));
+
+  /** Sam with a property and a relation of somebody else, who has a draft for each. */
+  const createAll = async () => {
+    await clusters.write((batch) => {
+      batch.entity.create(height, { role: 'height' });
+      batch.entity.create(lotr('sam'), { role: 'gardener', properties: [height] });
+      batch.entity.create(friendship, { role: 'friendship', relation: { ends: [lotr('sam')] } });
+      for (const id of [height, lotr('sam'), friendship]) batch.entity.publish(id);
+    });
+    await clusters.entity.save(height, { role: 'draft' });
+    await clusters.entity.save(friendship, { role: 'draft' });
+  };
+  const expectDrafts = async () => {
+    for (const [id, current] of [
+      [height, 'height'],
+      [friendship, 'friendship'],
+    ] as const) {
+      expect(await role(id, 'current')).toBe(current);
+      expect(await role(id, 'recent')).toBe('draft');
+    }
+  };
+
+  it('keep their drafts when the other one is published or discarded', async () => {
+    await createAll();
+    await clusters.entity.save(lotr('sam'), { role: 'mayor' });
+    const { content: changes } = await clusters.entity.publish(lotr('sam'));
+    expect(changes).toMatchObject([{ id: { name: 'sam' }, type: 'published' }]);
+    await expectDrafts();
+
+    await clusters.entity.save(lotr('sam'), { role: 'hero' });
+    await clusters.entity.discard(lotr('sam'));
+    expect(await role(lotr('sam'), 'recent')).toBe('mayor');
+    await expectDrafts();
+  });
+
+  it('do not stop a publish with a draft that is not complete', async () => {
+    await createAll();
+    await clusters.entity.save(height, { role: 'x' });
+    await clusters.entity.save(lotr('sam'), { role: 'mayor' });
+    expect(await ids(clusters.entity.publish(lotr('sam')))).toEqual(['contentManagement_saved']);
+    expect(await role(height, 'recent')).toBe('x');
+  });
+
+  it('go along when it is removed, when that is discarded, and when it is purged', async () => {
+    await createAll();
+    await clusters.entity.remove(lotr('sam'));
+    expect(await theirs()).toEqual(['deprecated', 'deprecated']);
+    await clusters.entity.discard(lotr('sam'));
+    expect(await theirs()).toEqual(['public', 'public']);
+    await clusters.entity.remove(lotr('sam'));
+    await clusters.entity.publish(lotr('sam'));
+    expect(await theirs()).toEqual(['removed', 'removed']);
+    await clusters.entity.purge(lotr('sam'));
+    expect(await theirs()).toEqual([undefined, undefined]);
+  });
+
+  it('come back with the other one wherever the discard stops', async () => {
+    await interrupt(
+      async () => {
+        await createAll();
+        await clusters.entity.remove(lotr('sam'));
+      },
+      () => clusters.entity.discard(lotr('sam')),
+      async () => {
+        await clusters.entity.discard(lotr('sam'));
+        expect(await stage('sam')).toBe('public');
+        expect(await theirs()).toEqual(['public', 'public']);
+      },
+    );
+  });
+
+  it('stay when their link is taken out, and when it was only a draft', async () => {
+    await createAll();
+    await clusters.entity.save(lotr('sam'), { properties: [] });
+    await clusters.entity.publish(lotr('sam'));
+    await expectDrafts();
+    expect(await stageOf(height)).toBe('public');
+
+    await clusters.entity.create('garden/age', { role: 'draft' });
+    await clusters.entity.save(lotr('sam'), { properties: ['garden/age'] });
+    await clusters.entity.discard(lotr('sam'));
+    expect(await role('garden/age', 'recent')).toBe('draft');
+  });
+
+  it('are not brought back by a link', async () => {
+    await createAll();
+    await clusters.entity.save(lotr('sam'), { properties: [] });
+    await clusters.entity.remove(height);
+    await clusters.entity.save(lotr('sam'), { properties: [height] });
+    expect(await stageOf(height)).toBe('deprecated');
+  });
+
+  it('are named only for a dependent link', () => {
+    expect(() => link('FRIEND', { to: ['entity'], together })).toThrow('neither end is dependent');
   });
 });

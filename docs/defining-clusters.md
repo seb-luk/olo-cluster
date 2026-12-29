@@ -73,6 +73,7 @@ The first value is the type of the relationship in the graph: upper-case letters
 | `properties` | | A schema for data on the link itself, such as `since` |
 | `reverse` | `false` | Shows the links that lead here. It can only be read, with [one exception](#dependent-clusters). |
 | `dependent` | | Which end of the link makes no sense without the other: `'target'`, `'source'` or `'both'`. See [below](#dependent-clusters). |
+| `together` | Always | A function that decides whether a dependent cluster is published with the other one. See [below](#dependent-clusters). |
 | `versioned` | `true` | As for properties |
 
 - **A reverse link** needs exactly one link with the same type in the definition of its targets. `createClusters` checks that.
@@ -94,6 +95,18 @@ Some clusters make no sense alone. `dependent` names the end of a link that goes
 - **It can move to another cluster.** Take it out of one and add it to the other in the same batch.
 - **It is set where the link starts,** and not on the `reverse` link that shows it.
 - **A `reverse` link can remove dependent sources:** `save('lotr/sam', { friendships: { remove: ['lotr/friendship'] } })`.
+
+If somebody else is responsible for the dependent cluster, you may not want to publish their unfinished work. `together` decides that for two clusters:
+
+```ts
+biography: link('BIOGRAPHY', {
+  to: ['character'],
+  dependent: 'target',
+  together: (leader, dependent) => leader['universe'] === dependent['universe'],
+}),
+```
+
+It gets the values of `storeBy` of both. If it returns `false`, the dependent cluster stays as it is when the other one is published or discarded, and when its link is taken out. It is still removed and purged with the other one.
 
 ## Contents
 

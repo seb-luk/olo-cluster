@@ -18,6 +18,7 @@ const result = await clusters.character.read('lotr/sam', {
 | `locale` | the default of the app | A language, or a list with the best one first |
 | `version` | `'current'` | Which state to read |
 | `available` | `false` | Also list which fields have a value, see [below](#see-what-else-there-is) |
+| `versionFor` | | Read the current version of some clusters, see [below](#hide-the-drafts-of-others) |
 
 The `content` of the result:
 
@@ -84,6 +85,23 @@ Use it to offer other languages, or to link only to what exists. It lists all fi
 - A link is listed only if it leads to a cluster that is visible in this version.
 - Reverse links aren't listed, because they belong to the other clusters. Select them to see if there are any.
 - It costs one more query to each database.
+
+## Hide the drafts of others
+
+With `version: 'recent'`, you read the drafts of all linked clusters as well. If the reader may see only some of them, choose the current version for the others:
+
+```ts
+await clusters.character.read('lotr/sam', {
+  select: { job: true, friends: { job: true } },
+  version: 'recent',
+  versionFor: ({ id }) => (id['universe'] === 'lotr' ? undefined : 'current'),
+});
+```
+
+- It is asked for every cluster of the read, also for Sam. `undefined` keeps `version`.
+- A draft of Sam can link to a character that was never published. That link stays, with the id and empty fields, so the next save doesn't lose it.
+- Only clusters whose drafts are read have a `stamp`.
+- `find` doesn't have this option.
 
 ## Go back in time
 

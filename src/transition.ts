@@ -1,5 +1,5 @@
 import { getFields } from './define-cluster.js';
-import { type Action, getEffect, isDependent, withDependents } from './dependents.js';
+import { type Action, areTogether, getEffect, isDependent, withDependents } from './dependents.js';
 import { type ClusterRef, type Element, type ElementChange, formatRef } from './element.js';
 import { type LifecycleAction, plan } from './lifecycle.js';
 import type { ClusterModule, ElementQuery, Head, HeadChange } from './module.js';
@@ -305,7 +305,11 @@ export async function discard(
     const switched = kept.filter(({ stage }) => stage === 'deprecated');
     const refused =
       switched.length > 0
-        ? await setup.home.commitHeads(switched.map((head) => ({ type: 'update', head, set: { stage: 'public' } })))
+        ? // The clusters that were given come last. If it stops in between, they are still deprecated, so a second call
+          // finds the others again.
+          await setup.home.commitHeads(
+            [...switched].reverse().map((head) => ({ type: 'update', head, set: { stage: 'public' } })),
+          )
         : [];
     if (refused.length === 0) {
       const revisions = kept.map((head) => ({
@@ -322,12 +326,15 @@ export async function discard(
 /** The dependent targets whose links were only drafts and are deleted. */
 const getLost = (setup: Setup, head: Head, changes: readonly ElementChange[]): ClusterRef[] => {
   const definition = setup.definitions.get(head.cluster);
-  const paths = new Set(
+  const fields = new Map(
     (definition ? getFields(definition) : []).flatMap(({ path, field }) =>
-      field.kind === 'link' && isDependent(field, 'target') ? [path] : [],
+      field.kind === 'link' && isDependent(field, 'target') ? [[path, field] as const] : [],
     ),
   );
-  return changes.flatMap(({ type, element: { slot } }) =>
-    type === 'delete' && slot.target && paths.has(slot.field) ? [slot.target] : [],
-  );
+  return changes.flatMap(({ type, element: { slot } }) => {
+    const field = fields.get(slot.field);
+    return type === 'delete' && slot.target && field && areTogether(setup, field, head, slot.target)
+      ? [slot.target]
+      : [];
+  });
 };

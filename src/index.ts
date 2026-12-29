@@ -58,6 +58,7 @@ export {
   type PropertyField,
   type PropertyValue,
   property,
+  type Together,
   type ValueField,
   type ValueFields,
 } from './fields.js';
@@ -76,6 +77,7 @@ export type {
   PublishedVersion,
   QueryState,
 } from './module.js';
+export type { VersionFor } from './read.js';
 export { type Stage, StageSchema } from './stage.js';
 export type {
   AssetData,
