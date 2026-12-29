@@ -192,3 +192,47 @@ describe('find', () => {
     expect(isMessageError(error) && error.messages[0]?.path).toEqual(path);
   });
 });
+
+describe('heads', () => {
+  const list = async (options?: Parameters<typeof clusters.entity.heads>[0]) =>
+    ((await clusters.entity.heads(options)).content ?? []).map(({ id, stage }) => `${OloId.from(id)?.name} ${stage}`);
+
+  it('lists all clusters of a kind, also drafts and removed ones, as `head` returns them', async () => {
+    const before = await list();
+    await clusters.entity.create('lotr/bilbo', { role: 'hero' });
+    await clusters.entity.create('lotr/gone', { role: 'hero' });
+    await clusters.entity.publish('lotr/gone');
+    await clusters.entity.remove('lotr/gone', { publish: true });
+    expect(await find({}, recent)).not.toContain('gone');
+    expect(await list()).toEqual([...before, 'bilbo draft', 'gone removed'].sort());
+    const { content = [] } = await clusters.entity.heads();
+    expect(content.find(({ stage }) => stage === 'removed')).toEqual((await clusters.entity.head('lotr/gone')).content);
+  });
+
+  it('lists them in parts', async () => {
+    const all = await list();
+    const parts: string[] = [];
+    let after: string | undefined;
+    for (;;) {
+      const part = await list({ limit: 2, ...(after !== undefined && { after }) });
+      parts.push(...part);
+      if (part.length < 2) break;
+      after = `lotr/${part.at(-1)?.split(' ')[0]}`;
+    }
+    expect(parts).toEqual(all);
+  });
+
+  it('leaves out one that is being purged, and still fills the part', async () => {
+    const all = await list();
+    const [head] = await home.heads({ cluster: 'entity', ids: [{ universe: 'lotr', name: all[0]?.split(' ')[0] }] });
+    if (!head) throw new Error('The head is missing.');
+    await home.commitHeads([{ type: 'update', head, set: { purging: true } }]);
+    expect(await list({ limit: 2 })).toEqual(all.slice(1, 3));
+  });
+
+  it('refuses a wrong limit or place', async () => {
+    for (const options of [{ limit: 0 }, { limit: 1.5 }, { after: '' }]) {
+      await expect(clusters.entity.heads(options)).rejects.toSatisfy(isMessageError);
+    }
+  });
+});

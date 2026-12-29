@@ -14,6 +14,7 @@ export {
   type CreateOptions,
   createClusters,
   type FindOptions,
+  type HeadsOptions,
   type PublishOptions,
   type ReadOptions,
   type RemoveOptions,

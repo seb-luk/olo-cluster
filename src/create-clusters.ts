@@ -71,6 +71,14 @@ export interface FindOptions<Tag extends string, Selection, Id>
   readonly after?: Id;
 }
 
+/** Which part of all heads to return. */
+export interface HeadsOptions<Id> {
+  /** How many heads to return at most. */
+  readonly limit?: number;
+  /** Starts behind this cluster, which is the last one of the results so far. */
+  readonly after?: Id;
+}
+
 /** Options of a new cluster. */
 export interface CreateOptions<Tag extends string> {
   /** The language of the localized fields. They can't be saved without it. */
@@ -161,6 +169,14 @@ export interface ClusterStore<
 
   /** The head of a cluster, also if it isn't published or if it is removed. */
   head(id: ClusterIdInput<Clusters, Name>): Promise<ResultData<ClusterHead<ClusterId<Clusters, Name>>>>;
+
+  /**
+   * The heads of all clusters of this kind, also of those that aren't published or that are removed. They are in the
+   * order of their ids. `find` returns only what a reader sees.
+   */
+  heads(
+    options?: HeadsOptions<ClusterIdInput<Clusters, Name>>,
+  ): Promise<ResultData<readonly ClusterHead<ClusterId<Clusters, Name>>[]>>;
 
   /** All published versions, the first one first. If the cluster is removed, the last one is its removal. */
   versions(id: ClusterIdInput<Clusters, Name>): Promise<ResultData<readonly ClusterVersion[]>>;
@@ -429,6 +445,37 @@ const createStore = (setup: Setup, definition: ClusterDefinition, locales: Local
       return toResult(id, head && !head.purging ? await read(head) : undefined);
     });
 
+  const checkLimit = (limit: number | undefined): void => {
+    if (limit !== undefined && !(Number.isSafeInteger(limit) && limit > 0)) {
+      throw Messages.error('common_badRequest', { source: name, path: ['limit'] });
+    }
+  };
+
+  const listHeads = async ({ limit, after }: HeadsOptions<unknown> = {}): Promise<ResultData<ClusterHead[]>> => {
+    checkLimit(limit);
+    const found: Head[] = [];
+    let start = after === undefined ? undefined : await toPlace(toId(after, ['after']));
+    for (;;) {
+      const heads = await setup.home.heads({
+        find: {
+          cluster: name,
+          // Without conditions, the home lists all heads, also those of removed clusters.
+          where: [],
+          view: 'recent',
+          ...(start && { after: start }),
+          ...(limit !== undefined && { limit }),
+        },
+      });
+      // For a reader, one that is being purged is gone already.
+      found.push(...heads.filter(({ purging }) => !purging));
+      const last = heads.at(-1);
+      if (limit === undefined || !last || heads.length < limit || found.length >= limit) break;
+      start = { cluster: last.cluster, key: last.key };
+    }
+    const contents = found.slice(0, limit).map((head) => toHead(head, head.versions.at(-1)));
+    return Messages.result('contentManagement_found', contents, { source: name });
+  };
+
   const find = async (
     filter: unknown,
     options: FindOptions<string, RawSelection, unknown> = {},
@@ -449,9 +496,7 @@ const createStore = (setup: Setup, definition: ClusterDefinition, locales: Local
     if (!view) {
       throw Messages.error('common_badRequest', { source: name, path: ['version'] });
     }
-    if (limit !== undefined && !(Number.isSafeInteger(limit) && limit > 0)) {
-      throw Messages.error('common_badRequest', { source: name, path: ['limit'] });
-    }
+    checkLimit(limit);
     const after = options.after === undefined ? undefined : toId(options.after, ['after']);
     const found = await findClusters(setup, definition, conditions, {
       view,
@@ -488,6 +533,9 @@ const createStore = (setup: Setup, definition: ClusterDefinition, locales: Local
       ),
 
     head: (id: unknown) => withHead('head', id, (head) => toHead(head, head.versions.at(-1))),
+
+    heads: (options?: HeadsOptions<unknown>) =>
+      logger.run('cluster.heads', { attributes: { cluster: name } }, () => listHeads(options)),
 
     versions: (id: unknown) =>
       withHead('versions', id, ({ stage, versions }) =>
