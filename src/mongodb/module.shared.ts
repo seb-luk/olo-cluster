@@ -9,7 +9,7 @@ import { defineCluster } from '../define-cluster.js';
 import type { Element } from '../element.js';
 import { content, group, property } from '../fields.js';
 import type { FindCondition, FindQuery, HeadChange, HomeModule } from '../module.js';
-import { describeHome, describeModule } from '../module.shared.js';
+import { describeHome, describeModule, describeMove } from '../module.shared.js';
 import type { TestDatabase } from './database.shared.js';
 import { mongodbModule } from './index.js';
 
@@ -57,6 +57,7 @@ export function describeMongodb(
     describeModule('mongodbModule', create);
     describeModule('mongodbModule with properties', create, { kind: 'property' });
     describeHome('mongodbModule', create);
+    describeMove('mongodbModule', create);
 
     describe('the collections', () => {
       const createStore = () =>

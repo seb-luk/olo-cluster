@@ -16,7 +16,7 @@ import type { Slot } from '../element.js';
 import { describeEntity } from '../entity.shared.js';
 import { group, link, property } from '../fields.js';
 import type { FindCondition, HomeModule } from '../module.js';
-import { describeHome, describeLinks, describeModule, testHeads } from '../module.shared.js';
+import { describeHome, describeLinks, describeModule, describeMoveHead, testHeads } from '../module.shared.js';
 import { createTestDatabase } from '../mongodb/database.shared.js';
 import { mongodbModule } from '../mongodb/index.js';
 import { clearDatabase, createTestClient, hasDatabase, testPassword } from './database.shared.js';
@@ -81,6 +81,9 @@ vi.mock('../memory/index.js', async (importOriginal) => {
       commitHeads(changes) {
         return (usesGraph(this) ? graph : memory).commitHeads(changes);
       },
+      async moveHead(head, to) {
+        return (usesGraph(this) ? graph : memory).moveHead?.(head, to) ?? false;
+      },
     };
   };
   return { memoryModule: createMixed };
@@ -118,6 +121,7 @@ describe.skipIf(!client)('with a database', () => {
   describeModule('cypherModule', createFilled, { kind: 'property' });
   describeLinks('cypherModule', createFilled);
   describeHome('cypherModule', create);
+  describeMoveHead('cypherModule', create);
 
   describe('the graph', () => {
     const EntityCluster = defineCluster({

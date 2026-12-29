@@ -2,9 +2,9 @@ import { defineId } from 'olo-id';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineCluster } from './define-cluster.js';
-import type { Element, NewElement, Slot } from './element.js';
+import type { ClusterRef, Element, NewElement, Slot } from './element.js';
 import { content, link, property } from './fields.js';
-import type { ClusterModule, HomeModule, NewHead } from './module.js';
+import type { ClusterModule, Head, HomeModule, NewHead } from './module.js';
 
 class TestId extends defineId({ keys: [['id'], ['slug'], ['universe', 'name']] }) {}
 
@@ -314,6 +314,15 @@ export function describeHome(name: string, create: () => Promise<HomeModule>): v
       expect(await empty.heads({ any: true })).toEqual([]);
     });
 
+    it('lists all heads if there are no conditions, also those of removed clusters', async () => {
+      const [stored] = await find(id);
+      expect(
+        await module.commitHeads(stored ? [{ type: 'update', head: stored, set: { stage: 'removed' } }] : []),
+      ).toEqual([]);
+      const list = { find: { cluster: 'entity', where: [], view: 'recent', limit: 5 } } as const;
+      expect(await module.heads(list)).toMatchObject([{ id, stage: 'removed' }]);
+    });
+
     it('frees the id of a deleted head', async () => {
       const [stored] = await find(id);
       expect(await module.commitHeads(stored ? [{ type: 'delete', head: stored }] : [])).toEqual([]);
@@ -344,6 +353,107 @@ export function describeLinks(name: string, create: () => Promise<ClusterModule>
       expect(await module.read([{ ...incoming, field: 'enemy' }])).toEqual([]);
       expect(await module.read([{ ...incoming, cluster: 'other' }])).toEqual([]);
       expect(await module.read([{ ...incoming, to: sam }])).toEqual([]);
+    });
+  });
+}
+
+/** What a module has to do if it can store elements at another place. A graph does it together with the head. */
+export function describeMove(name: string, create: () => Promise<ClusterModule>): void {
+  describe(`${name} with another place`, () => {
+    it('moves all elements of one cluster, and can do it again', async () => {
+      const module = await create();
+      await module.setup(definitions);
+      const pippin = { cluster: 'entity', key: ['shire', 'a/b'] };
+      const slot = { ...sam, field: 'text', locale: 'de-DE' };
+      const all: NewElement[] = [
+        { slot, stage: 'draft', base: null, value: 'draft' },
+        { slot, stage: 'public', published: 200, value: 'new' },
+        { slot, stage: 'removed', published: 100, removed: 200, value: 'old' },
+        { slot: { ...slot, key: ['lotr', 'frodo'] }, stage: 'draft', value: 'other' },
+      ];
+      expect(await module.commit(all.map((element) => ({ type: 'add', element })))).toEqual([]);
+      const read = async (from: ClusterRef) => {
+        const found = await module.read([{ from, state: 'all' }]);
+        return found.sort((a, b) => String(a.value).localeCompare(String(b.value)));
+      };
+      const before = await read(sam);
+      await module.move?.(sam, pippin);
+      await module.move?.(sam, pippin);
+      expect(await read(sam)).toEqual([]);
+      const moved = before.map((one) => ({ ...one, slot: { ...slot, ...pippin }, revision: expect.any(Number) }));
+      const after = await read(pippin);
+      expect(after).toEqual(moved);
+      expect(after.map(({ revision }) => revision)).not.toEqual(before.map(({ revision }) => revision));
+      expect(await read({ ...sam, key: ['lotr', 'frodo'] })).toHaveLength(1);
+    });
+  });
+}
+
+/** What a home has to do so that a cluster can get another id. */
+export function describeMoveHead(name: string, create: () => Promise<HomeModule>): void {
+  describe(`${name} as the home of a cluster with another id`, () => {
+    const frodo = { cluster: 'entity', key: ['lotr', 'frodo'] };
+    const to = { key: ['shire', 'sam'], id: { id: 5, universe: 'shire', name: 'sam' } };
+    const place = { ...sam, key: to.key };
+    const version = { version: [0, 1], published: 100, by: 'person:sam' } as const;
+    let module: HomeModule;
+
+    const find = async (ref: ClusterRef) => (await module.heads({ refs: [ref] }))[0];
+    const move = async (target: Pick<NewHead, 'key' | 'id'>) => {
+      await module.move?.(sam, { ...sam, key: target.key });
+      return module.moveHead?.((await find(sam)) as Head, target);
+    };
+
+    beforeEach(async () => {
+      module = await create();
+      await module.setup(definitions);
+      const heads: NewHead[] = [
+        { ...sam, id: { id: 5, universe: 'lotr', name: 'sam' }, stage: 'public', versions: [version] },
+        { ...frodo, id: { id: 6, universe: 'lotr', name: 'frodo' }, stage: 'draft', versions: [] },
+      ];
+      expect(await module.commitHeads(heads.map((head) => ({ type: 'add', head })))).toEqual([]);
+      const elements: NewElement[] = [
+        { slot: { ...sam, field: 'friend', target: frodo }, stage: 'draft', value: {} },
+        { slot: { ...frodo, field: 'friend', target: sam }, stage: 'draft', value: {} },
+        { slot: { ...sam, field: 'color' }, stage: 'draft', value: 'red' },
+      ];
+      expect(await module.commit(elements.map((element) => ({ type: 'add', element })))).toEqual([]);
+    });
+
+    it('keeps the state and everything of the cluster', async () => {
+      const before = (await find(sam)) as Head;
+      expect(await move(to)).toBe(true);
+      expect(await find(sam)).toBeUndefined();
+      const after = (await find(place)) as Head;
+      expect(after).toEqual({ ...before, ...to, revision: expect.any(Number) });
+      expect(after.revision).not.toBe(before.revision);
+      const byId = (id: object) => module.heads({ cluster: 'entity', ids: [id] });
+      expect(await byId({ universe: 'shire', name: 'sam' })).toEqual([after]);
+      expect(await byId({ id: 5 })).toEqual([after]);
+      expect(await byId({ universe: 'lotr', name: 'sam' })).toEqual([]);
+      const own = await module.read([{ from: place, state: 'all' }]);
+      expect(own.map(({ slot }) => slot.field).sort()).toEqual(['color', 'friend']);
+      expect(await module.read([{ from: sam, state: 'all' }])).toEqual([]);
+      // The cluster can be changed as before.
+      expect(await module.commitHeads([{ type: 'update', head: after, set: { stage: 'deprecated' } }])).toEqual([]);
+    });
+
+    it('keeps the links that lead to it, but as changed', async () => {
+      const incoming = (to: ClusterRef) => module.read([{ to, cluster: 'entity', field: 'friend', state: 'all' }]);
+      const [before] = await incoming(sam);
+      expect(await move(to)).toBe(true);
+      const [after] = await incoming(place);
+      expect(after?.slot).toEqual({ ...frodo, field: 'friend', target: place });
+      expect(after?.revision).not.toBe(before?.revision);
+      expect(await incoming(sam)).toEqual([]);
+    });
+
+    it('refuses an id that is taken, and a head that has changed', async () => {
+      const head = (await find(sam)) as Head;
+      expect(await module.moveHead?.(head, { ...to, key: frodo.key })).toBe(false);
+      expect(await module.moveHead?.(head, { ...to, id: { ...to.id, id: 6 } })).toBe(false);
+      expect(await module.moveHead?.({ ...head, revision: head.revision + 1 }, to)).toBe(false);
+      expect(await find(sam)).toEqual(head);
     });
   });
 }

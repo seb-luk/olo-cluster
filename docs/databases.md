@@ -185,6 +185,6 @@ data/character/lotr/sam/
 
 ## Write your own module
 
-A module is an object with a few functions: `setup`, `read` and `commit`, and `heads` and `commitHeads` if it can be the home. The types `ClusterModule` and `HomeModule` describe them. A module stores and finds values. It doesn't have to know the rules for drafts and versions, because those are in one place in `olo-cluster`.
+A module is an object with a few functions: `setup`, `read` and `commit`, and `heads` and `commitHeads` if it can be the home. `move` and `moveHead` are only needed for `changeId`. The types `ClusterModule` and `HomeModule` describe them. A module stores and finds values. It doesn't have to know the rules for drafts and versions, because those are in one place in `olo-cluster`.
 
 The clients are small interfaces too. If you have your own wrapper around a driver, you can pass it instead of `olo-neo4j-client` or `olo-mongo-client`.

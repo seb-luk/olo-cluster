@@ -3,7 +3,7 @@
 import { type ClusterDefinition, getFields } from '../define-cluster.js';
 import type { HomeModule } from '../module.js';
 import type { MongoClient } from './client.js';
-import { commitElements, type FindKind, readElements } from './elements.js';
+import { commitElements, type FindKind, moveElements, readElements } from './elements.js';
 import { commitHeads, readHeads } from './heads.js';
 import { elementCollection, headCollection, toKeyNames, toKeys } from './layout.js';
 
@@ -98,5 +98,7 @@ export function mongodbModule(client: MongoClient): HomeModule {
     commit: (changes) => commitElements(client, findKind, changes),
     heads: (query) => readHeads(client, findDefinition, query),
     commitHeads: (changes) => commitHeads(client, findDefinition, changes),
+    // Without `moveHead`: as the home, it can't give a cluster another id so far.
+    move: (from, to) => moveElements(client, from, to),
   };
 }

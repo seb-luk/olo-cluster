@@ -2,7 +2,7 @@ import { defineId } from 'olo-id';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 import { type AssetData, asset, defineCluster, type HeadChange, property } from '../index.js';
-import { describeHome, describeLinks, describeModule } from '../module.shared.js';
+import { describeHome, describeLinks, describeModule, describeMove, describeMoveHead } from '../module.shared.js';
 import { memoryModule } from './index.js';
 
 class TestId extends defineId({ keys: [['slug']] }) {}
@@ -10,6 +10,8 @@ class TestId extends defineId({ keys: [['slug']] }) {}
 describeModule('memoryModule', async () => memoryModule());
 describeLinks('memoryModule', async () => memoryModule());
 describeHome('memoryModule', async () => memoryModule());
+describeMove('memoryModule', async () => memoryModule());
+describeMoveHead('memoryModule', async () => memoryModule());
 
 it('changes all heads or none', async () => {
   const module = memoryModule();

@@ -4,7 +4,7 @@ import { type ClusterDefinition, getFields, getIdKeys } from '../define-cluster.
 import type { HomeModule } from '../module.js';
 import type { CypherClient } from './client.js';
 import { commitElements, type GraphFields, getGraphFields, readElements } from './elements.js';
-import { commitHeads, readHeads } from './heads.js';
+import { commitHeads, moveHead, readHeads } from './heads.js';
 import {
   getOtherKeys,
   type Properties,
@@ -137,5 +137,8 @@ export function cypherModule(client: CypherClient): HomeModule {
     commit: (changes) => commitElements(client, findFields, changes),
     heads: (query) => readHeads(client, findDefinition, query),
     commitHeads: (changes) => commitHeads(client, findDefinition, changes),
+    // Everything of a cluster hangs on its node, so it goes along with the head.
+    move: async () => undefined,
+    moveHead: (head, to) => moveHead(client, findDefinition, head, to),
   };
 }

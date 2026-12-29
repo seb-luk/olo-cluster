@@ -1,4 +1,4 @@
-import type { Element, ElementChange } from '../element.js';
+import type { ClusterRef, Element, ElementChange } from '../element.js';
 import type { ElementQuery, QueryState } from '../module.js';
 import { toKey } from '../storage-key.js';
 import type { Fields, MongoChange, MongoClient } from './client.js';
@@ -89,6 +89,22 @@ const toChange = (change: ElementChange, findKind: FindKind): MongoChange => {
   const { set, unset } = toElementUpdate(change.set, kind);
   return { type: 'update', collection, filter, set: { ...set, revision: revision + 1 }, unset };
 };
+
+/** Stores all elements of a cluster at another place. There are no links here, so nothing else has to change. */
+export async function moveElements(client: MongoClient, from: ClusterRef, to: ClusterRef): Promise<void> {
+  const documents = await client.find(collection, { ref: toKey(from) }, { fields: ['revision'] });
+  const results = await client.write(
+    documents.map(({ _id, revision }) => ({
+      type: 'update',
+      collection,
+      filter: { _id, revision },
+      set: { ref: toKey(to), cluster: to.cluster, revision: (revision as number) + 1 },
+    })),
+  );
+  if (results.some((result) => result !== 'done')) {
+    throw new Error('The elements of a cluster have changed while they were moved to another id.');
+  }
+}
 
 /** Whether a change frees the place of a draft or a published value. */
 const makesRoom = (change: ElementChange): boolean =>

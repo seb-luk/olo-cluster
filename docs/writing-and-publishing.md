@@ -120,6 +120,26 @@ late.messages[0]?.status; // 409
 - **After saving, read again** to get a new stamp.
 - **Without a stamp, the last save wins.**
 
+## Give a cluster another id
+
+An id is fixed while your app runs. For maintenance, you can still change it. **Stop everything that uses the databases first,** because a reader could otherwise find half of the cluster under each id.
+
+```ts
+const result = await clusters.character.changeId('lotr/pippin', 'shire/pippin');
+Result.isSuccess(result); // false if the new id is taken, or if the cluster has files on disk
+```
+
+- **Drafts, versions and links go along.** Whatever links to the cluster still does.
+- **It needs Neo4j.**
+- **If it is interrupted, call it again.**
+- **Contents that name the old id stay as they are.** Change them with `rewrite`, which passes every stored value of a field through a function, in all clusters of the kind. It includes drafts and old versions, and makes no new version:
+
+```ts
+await clusters.character.rewrite('article', (article) => replaceLinks(article, 'lotr/pippin', 'shire/pippin'));
+```
+
+`rewrite` doesn't check the result, so test your function before. Make a backup first.
+
 ## Read the result
 
 ```ts

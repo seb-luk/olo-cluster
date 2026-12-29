@@ -105,5 +105,11 @@ export const createMixedModule =
       commitHeads(changes) {
         return (usesMongo(this) ? mongo : memory).commitHeads(changes);
       },
+      async move(from, to) {
+        await memory.move?.(from, to);
+        if (usesMongo(this)) {
+          await mongo.move?.(from, to);
+        }
+      },
     };
   };

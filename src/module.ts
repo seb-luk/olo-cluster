@@ -79,7 +79,8 @@ export type FindCondition =
  * Which clusters to look for. All conditions have to match in the state that `view` asks for.
  *
  * A module may return more heads than those that match, because the engine checks them again, but it must not miss
- * any. They are in an order that is always the same, and that doesn't change when others are added.
+ * any. They are in an order that is always the same, and that doesn't change when others are added. Without conditions,
+ * it returns all heads of the kind, also those of removed clusters.
  */
 export interface FindQuery {
   readonly cluster: string;
@@ -131,6 +132,14 @@ export interface ClusterModule {
 
   /** Cleans up what a process has left that stopped halfway, such as temporary files. */
   repair?(): Promise<void>;
+
+  /**
+   * Stores all elements of a cluster at another place, and all links that lead to it. They count as changed. It is
+   * called before `moveHead`, only while nothing else uses the database, and can be repeated after an interruption.
+   *
+   * A module without it can't take part in `changeId` if it has elements of the cluster.
+   */
+  move?(from: ClusterRef, to: ClusterRef): Promise<void>;
 }
 
 /** A module that can also hold the heads. */
@@ -139,4 +148,10 @@ export interface HomeModule extends ClusterModule {
 
   /** Like `commit`, for heads. If the database has transactions, one refused change stops all of them. */
   commitHeads(changes: readonly HeadChange[]): Promise<readonly HeadChange[]>;
+
+  /**
+   * Gives a head another id and place, and keeps everything else. Returns `false` if the head has changed since it was
+   * read, or if the id is taken. A home without it doesn't support `changeId`.
+   */
+  moveHead?(head: Head, to: Pick<NewHead, 'key' | 'id'>): Promise<boolean>;
 }

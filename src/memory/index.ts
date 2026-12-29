@@ -1,5 +1,5 @@
 import { type ClusterDefinition, getFields, sharesKey } from '../define-cluster.js';
-import { type Element, type ElementChange, formatRef, formatSlot, type Slot } from '../element.js';
+import { type ClusterRef, type Element, type ElementChange, formatRef, formatSlot, type Slot } from '../element.js';
 import { isValidAt } from '../lifecycle.js';
 import type { ElementQuery, Head, HeadChange, HeadQuery, HomeModule, QueryState } from '../module.js';
 import type { AssetData, AssetSource } from '../types.js';
@@ -138,6 +138,8 @@ export function memoryModule(): HomeModule {
     return true;
   };
 
+  const isAt = (ref: ClusterRef, place: ClusterRef): boolean => formatRef(ref) === formatRef(place);
+
   return {
     holds: ['property', 'link', 'content', 'asset'],
 
@@ -192,6 +194,36 @@ export function memoryModule(): HomeModule {
         heads = before;
       }
       return refused;
+    },
+
+    async move(from, { cluster, key }) {
+      for (const [id, element] of elements) {
+        const { slot, revision } = element;
+        const isOwn = isAt(slot, from);
+        const isTarget = slot.target !== undefined && isAt(slot.target, from);
+        if (isOwn || isTarget) {
+          const moved = { ...slot, ...(isOwn && { cluster, key }), ...(isTarget && { target: { cluster, key } }) };
+          elements.set(id, { ...element, slot: moved, revision: revision + 1 });
+        }
+      }
+    },
+
+    async moveHead(head, { key, id }) {
+      const place = { cluster: head.cluster, key };
+      const isTaken = [...heads.values()].some(
+        (other) =>
+          isAt(other, place) ||
+          (other.cluster === head.cluster &&
+            !isAt(other, head) &&
+            sharesKey(getDefinition(head.cluster), other.id, id)),
+      );
+      const stored = heads.get(formatRef(head));
+      if (isTaken || stored?.revision !== head.revision) {
+        return false;
+      }
+      heads.delete(formatRef(head));
+      heads.set(formatRef(place), { ...stored, key, id, revision: stored.revision + 1 });
+      return true;
     },
   };
 }

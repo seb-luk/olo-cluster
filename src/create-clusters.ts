@@ -1,6 +1,7 @@
 import type { LocaleClass } from 'olo-locale';
 import { type Logger, silentLogger } from 'olo-logger';
 import { Result, type ResultData } from 'olo-message';
+import { changeId, rewrite } from './change-id.js';
 import { type ClusterDefinition, getFields, getStorageKey } from './define-cluster.js';
 import type { ClusterRef } from './element.js';
 import { findClusters, parseFilter } from './find.js';
@@ -200,6 +201,30 @@ export interface ClusterStore<
 
   /** Deletes a cluster and those that depend on it, with their history. This can't be undone. */
   purge(id: ClusterIdInput<Clusters, Name>): Promise<WriteResult>;
+
+  /**
+   * Gives a cluster another id. Its drafts, its versions with their times, and all links go along. Contents that name
+   * the old id stay as they are, because only the app can read them: see `rewrite`.
+   *
+   * It is for maintenance: nothing else may use the databases meanwhile. If it is interrupted, call it again.
+   *
+   * It is refused if the new id is taken, also by a removed cluster. The home has to be a graph, and the cluster can't
+   * have files on disk.
+   */
+  changeId(
+    from: ClusterIdInput<Clusters, Name>,
+    to: ClusterIdInput<Clusters, Name>,
+  ): Promise<ResultData<ClusterHead<ClusterId<Clusters, Name>>>>;
+
+  /**
+   * Passes every stored value of a field through a function, in all clusters of this kind, and saves what is different
+   * without a new version. These are also drafts, old values and those of removed clusters. The field is a content, or
+   * a link, whose properties are passed. The function has to return the value if there is nothing to change.
+   *
+   * It is for maintenance: nothing else may use the databases meanwhile. The result isn't checked, and links that
+   * follow a content aren't updated. Returns how many values have changed.
+   */
+  rewrite(field: string, change: (value: unknown) => unknown): Promise<number>;
 }
 
 /** Collects what to write to one kind of cluster. */
@@ -500,6 +525,17 @@ const createStore = (setup: Setup, definition: ClusterDefinition, locales: Local
         }
         return [...changes.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, change]) => change);
       }),
+
+    changeId: (from: unknown, to: unknown) =>
+      logger.run('cluster.changeId', { attributes: { cluster: name } }, async () => {
+        const { content, ...result } = await changeId(setup, definition, toId(from, ['from']), toId(to, ['to']));
+        return { ...result, ...(content && { content: toHead(content, content.versions.at(-1)) }) };
+      }),
+
+    rewrite: (field: string, change: (value: unknown) => unknown) =>
+      logger.run('cluster.rewrite', { attributes: { cluster: name, field } }, () =>
+        rewrite(setup, definition, field, change),
+      ),
   };
 };
 

@@ -1,6 +1,6 @@
 import type { ClusterDefinition } from '../define-cluster.js';
 import { getStorageKey, sharesKey } from '../define-cluster.js';
-import type { Head, HeadChange, HeadQuery } from '../module.js';
+import type { Head, HeadChange, HeadQuery, NewHead } from '../module.js';
 import { toKey } from '../storage-key.js';
 import { type CypherClient, type CypherRun, lockClusters } from './client.js';
 import { compileFind } from './find.js';
@@ -76,6 +76,22 @@ const maxAttempts = 3;
 
 const isConstraintError = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && 'kind' in error && error.kind === 'constraint';
+
+/**
+ * If somebody else takes an id between the check and the write, the constraint refuses the whole transaction. The next
+ * attempt finds the id and tells what is refused.
+ */
+async function runAgain<T>(work: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await work();
+    } catch (error) {
+      if (attempt === maxAttempts || !isConstraintError(error)) {
+        throw error;
+      }
+    }
+  }
+}
 
 /** Applies all changes in one transaction, or none if one is refused. Returns the refused ones. */
 export async function commitHeads(
@@ -168,15 +184,47 @@ export async function commitHeads(
     return [];
   };
 
-  // If somebody else takes an id between the check and the write, the constraint refuses the whole transaction. The
-  // next attempt finds the id and tells which change is refused.
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await client.transaction(commit);
-    } catch (error) {
-      if (attempt === maxAttempts || !isConstraintError(error)) {
-        throw error;
+  return runAgain(() => client.transaction(commit));
+}
+
+/** Gives a node another id. Its elements and all links stay, and the links that lead to it count as changed. */
+export async function moveHead(
+  client: CypherClient,
+  findDefinition: FindDefinition,
+  head: Head,
+  { key, id }: Pick<NewHead, 'key' | 'id'>,
+): Promise<boolean> {
+  const definition = findDefinition(head.cluster);
+  const from = toKey(head);
+  const to = toKey({ cluster: head.cluster, key });
+  return runAgain(() =>
+    client.transaction(async (run) => {
+      await lockClusters(run, [from]);
+      const others = await findByKeys(run, definition, [id]);
+      const isTaken = (await run(byKeyStatement, { keys: [to] })).length > 0;
+      if (isTaken || others.some((other) => toKey(other) !== from)) {
+        return false;
       }
-    }
-  }
+      const moved = await run(
+        `MATCH (n:Cluster {_key: $from})
+        WHERE n._revision = $revision
+        SET n += $properties
+        RETURN n._key AS key`,
+        {
+          from,
+          revision: head.revision,
+          properties: {
+            ...(id as Properties),
+            ...toKeyProperties(definition, id),
+            _key: to,
+            _id: Object.keys(id as Properties),
+            _revision: head.revision + 1,
+          },
+        },
+      );
+      await run('MATCH (n:Cluster) WHERE n._key IN $keys REMOVE n._lock', { keys: [from, to] });
+      await run('MATCH (:Cluster {_key: $to})<-[r]-(:Cluster) SET r._revision = r._revision + 1', { to });
+      return moved.length > 0;
+    }),
+  );
 }
